@@ -152,7 +152,7 @@ export function DashboardRevenue() {
           <summary>查看 7 站明细</summary>
           <ul className={styles.sites}>
             {websites.map((website, index) => (
-              <li key={website.id}>
+              <li key={website.id} data-has-revenue={queries[index].data.sum > 0 || undefined}>
                 <Link
                   href={renderUrl(
                     `/websites/${website.id}/revenue`,
