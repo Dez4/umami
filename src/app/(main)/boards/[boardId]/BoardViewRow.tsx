@@ -11,7 +11,7 @@ export function BoardViewRow({
   showEntityBadges?: boolean;
 }) {
   return (
-    <Row gap="3" width="100%" overflowX="auto">
+    <Row data-board-row="" gap="3" width="100%" overflowX="auto">
       {columns.map(column => (
         <Box
           key={column.id}

@@ -38,7 +38,7 @@ export function DashboardViewPage() {
   return (
     <DashboardProvider>
       <PageBody>
-        <Column>
+        <Column data-dashboard-overview="">
           <DashboardViewHeader />
           <BoardControls />
           <DashboardContent />
