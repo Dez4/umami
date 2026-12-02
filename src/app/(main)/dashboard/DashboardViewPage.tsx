@@ -7,6 +7,7 @@ import { Empty } from '@/components/common/Empty';
 import { PageBody } from '@/components/common/PageBody';
 import { useBoard, useMessages, useNavigation } from '@/components/hooks';
 import { DashboardProvider } from './DashboardProvider';
+import { DashboardRevenue } from './DashboardRevenue';
 import { DashboardViewHeader } from './DashboardViewHeader';
 
 function DashboardContent() {
@@ -41,6 +42,7 @@ export function DashboardViewPage() {
         <Column data-dashboard-overview="">
           <DashboardViewHeader />
           <BoardControls />
+          <DashboardRevenue />
           <DashboardContent />
         </Column>
       </PageBody>

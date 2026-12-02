@@ -1,0 +1,217 @@
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+
+const state = vi.hoisted(() => ({
+  get: vi.fn(),
+  userId: 'account-a',
+  date: { startAt: 1000, endAt: 2000 },
+  range: { isAllTime: false, dateRange: { value: '1day' }, compare: 'prev' },
+  filters: {} as Record<string, string>,
+}));
+
+vi.mock('@/components/hooks/useApi', () => ({ useApi: () => ({ get: state.get, useQuery }) }));
+vi.mock('@/components/hooks/useDateParameters', () => ({ useDateParameters: () => state.date }));
+vi.mock('@/components/hooks/useDateRange', () => ({ useDateRange: () => state.range }));
+vi.mock('@/components/hooks/useFilterParameters', () => ({
+  useFilterParameters: () => state.filters,
+}));
+vi.mock('@/components/hooks/useModified', () => ({ useModified: () => ({ modified: 0 }) }));
+vi.mock('@/components/hooks/useNavigation', () => ({
+  useNavigation: () => ({
+    renderUrl: (path: string, params?: Record<string, string>) =>
+      params?.date ? `${path}?date=${encodeURIComponent(params.date)}` : path,
+  }),
+}));
+vi.mock('@/components/hooks/useTimezone', () => ({
+  useTimezone: () => ({ fromUtc: (date: number) => new Date(date + 8 * 60 * 60 * 1000) }),
+}));
+vi.mock('@/store/app', () => ({
+  useApp: (selector: (state: object) => unknown) => selector({ user: { id: state.userId } }),
+}));
+
+import { DashboardRevenue } from './DashboardRevenue';
+import { DASHBOARD_REVENUE_DOMAINS } from './dashboardRevenueData';
+
+const websites = DASHBOARD_REVENUE_DOMAINS.map((domain, index) => ({
+  id: `site-${index}`,
+  domain,
+}));
+const page = { data: websites, count: 7, pageSize: 100 };
+const stats = (sum = 0, count = 0) => ({ sum, count, average: 999, unique_count: 999 });
+
+function setup() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ui = () => (
+    <QueryClientProvider client={client}>
+      <DashboardRevenue />
+    </QueryClientProvider>
+  );
+  const result = render(ui());
+  return { ...result, rerender: () => result.rerender(ui()) };
+}
+
+function deferred<T>() {
+  let resolve: (value: T) => void;
+  const promise = new Promise<T>(done => {
+    resolve = done;
+  });
+  return { promise, resolve: (value: T) => resolve(value) };
+}
+
+describe('DashboardRevenue', () => {
+  beforeEach(() => {
+    state.get.mockReset();
+    state.userId = 'account-a';
+    state.date = { startAt: 1000, endAt: 2000 };
+    state.range = { isAllTime: false, dateRange: { value: '1day' }, compare: 'prev' };
+    state.filters = {};
+  });
+
+  test('shows all seven sites including zero revenue, with weighted AOV and shared filters', async () => {
+    state.filters = { country: 'US' };
+    state.get.mockImplementation(async (path: string) => {
+      if (path === '/websites') return page;
+      if (path.includes('site-0')) return stats(10, 2);
+      if (path.includes('site-1')) return stats(90, 1);
+      return { sum: null, count: 0 };
+    });
+    const { container } = setup();
+    await screen.findByText('$100.00');
+    expect(screen.getByText('$33.33')).toBeInTheDocument();
+    expect(container.querySelector('[data-dashboard-revenue]')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('查看 7 站明细'));
+    expect(screen.getAllByRole('link')).toHaveLength(7);
+    expect(screen.getAllByText('$0.00')).toHaveLength(5);
+    expect(state.get).toHaveBeenCalledWith('/websites/site-6/revenue/stats', {
+      startAt: 1000,
+      endAt: 2000,
+      compare: 'prev',
+      country: 'US',
+      currency: 'USD',
+    });
+  });
+
+  test('waits for the last site instead of displaying a partial total', async () => {
+    const last = deferred<ReturnType<typeof stats>>();
+    state.get.mockImplementation((path: string) => {
+      if (path === '/websites') return Promise.resolve(page);
+      if (path.includes('site-6')) return last.promise;
+      return Promise.resolve(stats(1, 1));
+    });
+    const { container } = setup();
+    await waitFor(() => expect(state.get).toHaveBeenCalledTimes(8));
+    expect([...container.querySelectorAll('dd')].map(node => node.textContent)).toEqual([
+      '—',
+      '—',
+      '—',
+    ]);
+    await act(async () => last.resolve(stats(1, 1)));
+    await screen.findByText('$7.00');
+  });
+
+  test('clears old totals on a date change and never combines old and new responses', async () => {
+    const last = deferred<ReturnType<typeof stats>>();
+    state.get.mockImplementation((path: string, params: { startAt?: number }) => {
+      if (path === '/websites') return Promise.resolve(page);
+      if (params.startAt === 3000 && path.includes('site-6')) return last.promise;
+      return Promise.resolve(params.startAt === 3000 ? stats(2, 1) : stats(1, 1));
+    });
+    const { container, rerender } = setup();
+    await screen.findByText('$7.00');
+    state.date = { startAt: 3000, endAt: 4000 };
+    rerender();
+    await waitFor(() => expect(state.get).toHaveBeenCalledTimes(15));
+    expect([...container.querySelectorAll('dd')].map(node => node.textContent)).toEqual([
+      '—',
+      '—',
+      '—',
+    ]);
+    await act(async () => last.resolve(stats(2, 1)));
+    await screen.findByText('$14.00');
+    expect(screen.getByText('$2.00', { selector: 'dd' })).toBeInTheDocument();
+  });
+
+  test('names failed sites, hides totals, and retries the full batch', async () => {
+    let failing = true;
+    state.get.mockImplementation(async (path: string) => {
+      if (path === '/websites') return page;
+      if (failing && path.includes('site-1')) throw new Error('offline');
+      return stats(1, 1);
+    });
+    const { container } = setup();
+    expect(await screen.findByRole('alert')).toHaveTextContent('imagetodrawing.com');
+    expect([...container.querySelectorAll('dd')].map(node => node.textContent)).toEqual([
+      '—',
+      '—',
+      '—',
+    ]);
+    failing = false;
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    await screen.findByText('$7.00');
+    expect(state.get).toHaveBeenCalledTimes(16);
+  });
+
+  test.each(['segment', 'cohort'])(
+    'blocks website-scoped %s filters without sending cross-site requests',
+    key => {
+      state.filters = { [key]: 'site-specific-id' };
+      setup();
+      expect(screen.getByRole('status')).toHaveTextContent('暂不支持全站收入汇总');
+      expect(state.get).not.toHaveBeenCalled();
+    },
+  );
+
+  test('does not report a complete total when an allowed site is inaccessible', async () => {
+    state.get.mockResolvedValue({ ...page, data: websites.slice(0, 6), count: 6 });
+    setup();
+    await screen.findByText('无法访问以下站点，暂不汇总：ygobuilder.com。');
+    expect(state.get).toHaveBeenCalledTimes(1);
+  });
+
+  test('All time covers every site and keeps its endpoint stable until an explicit refresh', async () => {
+    state.range = {
+      isAllTime: false,
+      dateRange: { value: 'range:first-site:all' },
+      compare: 'prev',
+    };
+    state.get.mockImplementation(async (path: string) =>
+      path === '/websites' ? page : stats(1, 1),
+    );
+    const { rerender } = setup();
+    await screen.findByText('$7.00');
+    const calls = () => state.get.mock.calls.filter(([path]) => path !== '/websites');
+    expect(calls()[0][1]).toMatchObject({ startAt: 946684800000, compare: 'yoy' });
+    const firstEnd = calls()[0][1].endAt;
+    expect(calls().every(([, params]) => params.endAt === firstEnd)).toBe(true);
+    fireEvent.click(screen.getByText('查看 7 站明细'));
+    const href = screen.getByRole('link', { name: 'imagetodrawing.com' }).getAttribute('href');
+    expect(new URL(href, 'http://localhost').searchParams.get('date')).toBe(
+      `range:${946684800000 + 8 * 60 * 60 * 1000}:${firstEnd + 8 * 60 * 60 * 1000}:all`,
+    );
+    rerender();
+    expect(calls()).toHaveLength(7);
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    await waitFor(() => expect(calls()).toHaveLength(14));
+    expect(calls()[7][1].endAt).toBeGreaterThanOrEqual(firstEnd);
+  });
+
+  test("does not reuse another account's website list or revenue cache", async () => {
+    state.get.mockImplementation(async (path: string) => {
+      if (path === '/websites')
+        return state.userId === 'account-a' ? page : { ...page, data: [], count: 0 };
+      return stats(1, 1);
+    });
+    const { container, rerender } = setup();
+    await screen.findByText('$7.00');
+    state.userId = 'account-b';
+    rerender();
+    await screen.findByText(/无法访问以下站点/);
+    expect([...container.querySelectorAll('dd')].map(node => node.textContent)).toEqual([
+      '—',
+      '—',
+      '—',
+    ]);
+    expect(state.get.mock.calls.filter(([path]) => path === '/websites')).toHaveLength(2);
+  });
+});
