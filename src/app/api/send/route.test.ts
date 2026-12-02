@@ -237,6 +237,55 @@ describe('schema validation', () => {
 });
 
 describe('bot detection gate', () => {
+  test('persists events from the exact server checkout UA despite bot classification', async () => {
+    isbotMock.mockReturnValue(true);
+    getClientInfoMock.mockResolvedValue({
+      ...defaultClientInfo,
+      userAgent: 'Mozilla/5.0 (compatible; ServerCheckout/1.0)',
+    } as any);
+
+    const response = await callPOST({
+      type: 'event',
+      payload: {
+        website: WEBSITE_ID,
+        url: '/checkout/success',
+        name: 'purchase_success',
+        data: { revenue: 19.99, currency: 'USD', provider: 'waffo' },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.not.toEqual({ beep: 'boop' });
+    expect(saveEventMock).toHaveBeenCalledTimes(1);
+    expect(isbotMock).not.toHaveBeenCalled();
+  });
+
+  test('does not exempt UAs that only contain the checkout identifier', async () => {
+    isbotMock.mockReturnValue(true);
+    getClientInfoMock.mockResolvedValue({
+      ...defaultClientInfo,
+      userAgent: 'Googlebot ServerCheckout/1.0',
+    } as any);
+
+    const response = await callPOST({ type: 'event', payload: { website: WEBSITE_ID, url: '/' } });
+
+    await expect(response.json()).resolves.toEqual({ beep: 'boop' });
+    expect(saveEventMock).not.toHaveBeenCalled();
+  });
+
+  test('still applies the IP blocklist to the server checkout UA', async () => {
+    hasBlockedIpMock.mockReturnValue(true);
+    getClientInfoMock.mockResolvedValue({
+      ...defaultClientInfo,
+      userAgent: 'Mozilla/5.0 (compatible; ServerCheckout/1.0)',
+    } as any);
+
+    const response = await callPOST({ type: 'event', payload: { website: WEBSITE_ID, url: '/' } });
+
+    expect(response.status).toBe(403);
+    expect(saveEventMock).not.toHaveBeenCalled();
+  });
+
   test('returns a 200 no-op response for bots and skips persistence', async () => {
     isbotMock.mockReturnValue(true);
 

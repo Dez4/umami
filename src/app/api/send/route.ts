@@ -93,8 +93,9 @@ export async function POST(request: Request) {
       payload,
     );
 
-    // Bot check
-    if (!process.env.DISABLE_BOT_CHECK && isbot(userAgent)) {
+    // Our payment backends use this exact UA. Keep ordinary bot filtering enabled.
+    const isServerCheckout = userAgent === 'Mozilla/5.0 (compatible; ServerCheckout/1.0)';
+    if (!process.env.DISABLE_BOT_CHECK && !isServerCheckout && isbot(userAgent)) {
       return json({ beep: 'boop' });
     }
 
