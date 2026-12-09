@@ -41,12 +41,16 @@ export async function POST(request: Request) {
     let receiptId: string | undefined;
     if (receiptHeader !== null) {
       const receipt = purchaseReceiptIdSchema.safeParse(receiptHeader);
+      const purchase = purchaseReceiptSchema.safeParse(body);
       if (
         !receipt.success ||
-        !purchaseReceiptSchema.safeParse(body).success ||
+        !purchase.success ||
         request.headers.get('user-agent') !== SERVER_CHECKOUT_UA
       ) {
-        return badRequest({ code: 'invalid-purchase-receipt' });
+        return badRequest({
+          code: 'invalid-purchase-receipt',
+          reason: !receipt.success ? 'receipt-id' : !purchase.success ? 'payload' : 'user-agent',
+        });
       }
       if (clickhouse.enabled) {
         return Response.json({ error: { code: 'purchase-receipts-unsupported' } }, { status: 501 });
