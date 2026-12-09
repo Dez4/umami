@@ -7,6 +7,12 @@ import { getClientInfo, hasBlockedIp } from '@/lib/detect';
 import { truncateString } from '@/lib/format';
 import { createToken, parseToken } from '@/lib/jwt';
 import { fetchWebsite } from '@/lib/load';
+import {
+  PURCHASE_RECEIPT_HEADER,
+  purchaseReceiptIdSchema,
+  purchaseReceiptSchema,
+  SERVER_CHECKOUT_UA,
+} from '@/lib/purchase-receipt';
 import { parseRequest } from '@/lib/request';
 import { badRequest, forbidden, json, serverError } from '@/lib/response';
 import { safeDecodeURI, safeDecodeURIComponent } from '@/lib/url';
@@ -18,6 +24,7 @@ import {
   tryClaimAnonymousSession,
   updateSession,
 } from '@/queries/sql';
+import { savePurchaseReceipt } from '@/queries/sql/events/savePurchaseReceipt';
 import { collectionSchema } from './request-schema';
 
 export async function POST(request: Request) {
@@ -29,6 +36,23 @@ export async function POST(request: Request) {
     }
 
     const { type, payload } = body;
+
+    const receiptHeader = request.headers.get(PURCHASE_RECEIPT_HEADER);
+    let receiptId: string | undefined;
+    if (receiptHeader !== null) {
+      const receipt = purchaseReceiptIdSchema.safeParse(receiptHeader);
+      if (
+        !receipt.success ||
+        !purchaseReceiptSchema.safeParse(body).success ||
+        request.headers.get('user-agent') !== SERVER_CHECKOUT_UA
+      ) {
+        return badRequest({ code: 'invalid-purchase-receipt' });
+      }
+      if (clickhouse.enabled) {
+        return Response.json({ error: { code: 'purchase-receipts-unsupported' } }, { status: 501 });
+      }
+      receiptId = receipt.data;
+    }
 
     if (type === 'error') {
       const { collectError } = await import('@/lib/errors/collect');
@@ -94,7 +118,7 @@ export async function POST(request: Request) {
     );
 
     // Our payment backends use this exact UA. Keep ordinary bot filtering enabled.
-    const isServerCheckout = userAgent === 'Mozilla/5.0 (compatible; ServerCheckout/1.0)';
+    const isServerCheckout = userAgent === SERVER_CHECKOUT_UA;
     if (!process.env.DISABLE_BOT_CHECK && !isServerCheckout && isbot(userAgent)) {
       return json({ beep: 'boop' });
     }
@@ -121,6 +145,30 @@ export async function POST(request: Request) {
     });
 
     const shouldEnsureSession = !clickhouse.enabled && sessionDrift;
+
+    if (receiptId) {
+      const status = await savePurchaseReceipt(
+        receiptId,
+        payload,
+        {
+          id: sessionId,
+          websiteId: sourceId,
+          browser: truncateString(browser, FIELD_LENGTH.browser),
+          os: truncateString(os, FIELD_LENGTH.os),
+          device: truncateString(device, FIELD_LENGTH.device),
+          language: truncateString(language, FIELD_LENGTH.language),
+          country,
+          region: truncateString(region, FIELD_LENGTH.region),
+          city: truncateString(city, FIELD_LENGTH.city),
+          createdAt,
+        },
+        visitId,
+      );
+      if (status === 'conflict') {
+        return Response.json({ error: { code: 'purchase-receipt-conflict' } }, { status: 409 });
+      }
+      return json({ receipt: { id: receiptId, status } });
+    }
 
     // Create a session if not found
     if ((!clickhouse.enabled && !cache?.sessionId) || shouldEnsureSession) {

@@ -20,7 +20,10 @@ import {
   tryClaimAnonymousSession,
   updateSession,
 } from '@/queries/sql';
+import { savePurchaseReceipt } from '@/queries/sql/events/savePurchaseReceipt';
 import { POST } from './route';
+
+vi.mock('@/queries/sql/events/savePurchaseReceipt', () => ({ savePurchaseReceipt: vi.fn() }));
 
 vi.mock('@/lib/clickhouse', () => ({ default: { enabled: false } }));
 
@@ -104,7 +107,13 @@ function makeComputedSessionId(
   const createdAt = new Date(timestamp * 1000);
   const sessionSalt = getSalt(process.env.SALT_ROTATION, createdAt);
 
-  return uuid(sourceId, defaultClientInfo.ip, defaultClientInfo.userAgent, sessionSalt, distinctId ?? '');
+  return uuid(
+    sourceId,
+    defaultClientInfo.ip,
+    defaultClientInfo.userAgent,
+    sessionSalt,
+    distinctId ?? '',
+  );
 }
 
 beforeEach(() => {
@@ -125,6 +134,92 @@ beforeEach(() => {
   saveSessionDataMock.mockResolvedValue(undefined as any);
   saveSessionLinkMock.mockResolvedValue(undefined as any);
   updateSessionMock.mockResolvedValue(undefined as any);
+  vi.mocked(savePurchaseReceipt).mockResolvedValue('created');
+});
+
+describe('idempotent server purchase receipts', () => {
+  const receiptId = '44444444-4444-4444-8444-444444444444';
+  const ua = 'Mozilla/5.0 (compatible; ServerCheckout/1.0)';
+  const body = () => ({
+    type: 'event',
+    payload: {
+      website: WEBSITE_ID,
+      hostname: 'example.com',
+      url: '/checkout/success',
+      language: 'en-US',
+      timestamp: 1796756586,
+      name: 'purchase_success',
+      data: { revenue: 9.9, currency: 'USD', provider: 'pancake' },
+    },
+  });
+  const headers = { 'user-agent': ua, 'x-umami-event-id': receiptId };
+
+  beforeEach(() => {
+    getClientInfoMock.mockResolvedValue({ ...defaultClientInfo, userAgent: ua } as any);
+  });
+
+  test.each(['created', 'duplicate'] as const)(
+    'acknowledges %s only after the receipt transaction',
+    async status => {
+      vi.mocked(savePurchaseReceipt).mockResolvedValue(status);
+      const response = await callPOST(body(), { headers });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ receipt: { id: receiptId, status } });
+      expect(savePurchaseReceipt).toHaveBeenCalledOnce();
+      expect(createSessionMock).not.toHaveBeenCalled();
+      expect(saveEventMock).not.toHaveBeenCalled();
+    },
+  );
+
+  test('rejects reuse with changed purchase facts without overwriting', async () => {
+    vi.mocked(savePurchaseReceipt).mockResolvedValue('conflict');
+    const response = await callPOST(body(), { headers });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: { code: 'purchase-receipt-conflict' } });
+  });
+
+  test('never claims a receipt succeeded after a transaction failure', async () => {
+    vi.mocked(savePurchaseReceipt).mockRejectedValue(new Error('database unavailable'));
+    const response = await callPOST(body(), { headers });
+    expect(response.status).toBe(500);
+    expect(await response.json()).not.toHaveProperty('receipt');
+    expect(saveEventMock).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    { 'user-agent': 'Mozilla/5.0', 'x-umami-event-id': receiptId },
+    { 'user-agent': ua, 'x-umami-event-id': 'gateway-order-123' },
+    { 'user-agent': ua, 'x-umami-event-id': '' },
+  ])('rejects an unsupported receipt header or UA', async invalidHeaders => {
+    const response = await callPOST(body(), { headers: invalidHeaders });
+    expect(response.status).toBe(400);
+    expect(savePurchaseReceipt).not.toHaveBeenCalled();
+  });
+
+  test('requires original payment timestamp and exact non-PII purchase properties', async () => {
+    const missingTimestamp = body();
+    delete (missingTimestamp.payload as any).timestamp;
+    expect((await callPOST(missingTimestamp, { headers })).status).toBe(400);
+    const extraProperty = body();
+    (extraProperty.payload.data as any).email = 'test@example.com';
+    expect((await callPOST(extraProperty, { headers })).status).toBe(400);
+    const zero = body();
+    zero.payload.data.revenue = 0;
+    expect((await callPOST(zero, { headers })).status).toBe(400);
+    expect(savePurchaseReceipt).not.toHaveBeenCalled();
+  });
+
+  test('refuses unsupported ClickHouse receipts rather than silently losing idempotency', async () => {
+    (clickhouse as any).enabled = true;
+    expect((await callPOST(body(), { headers })).status).toBe(501);
+    expect(saveEventMock).not.toHaveBeenCalled();
+  });
+
+  test('keeps the existing IP block on purchase receipts', async () => {
+    hasBlockedIpMock.mockReturnValue(true);
+    expect((await callPOST(body(), { headers })).status).toBe(403);
+    expect(savePurchaseReceipt).not.toHaveBeenCalled();
+  });
 });
 
 describe('parseRequest error handling', () => {
