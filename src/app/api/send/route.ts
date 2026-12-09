@@ -8,10 +8,10 @@ import { truncateString } from '@/lib/format';
 import { createToken, parseToken } from '@/lib/jwt';
 import { fetchWebsite } from '@/lib/load';
 import {
+  isServerCheckoutUserAgent,
   PURCHASE_RECEIPT_HEADER,
   purchaseReceiptIdSchema,
   purchaseReceiptSchema,
-  SERVER_CHECKOUT_UA,
 } from '@/lib/purchase-receipt';
 import { parseRequest } from '@/lib/request';
 import { badRequest, forbidden, json, serverError } from '@/lib/response';
@@ -45,7 +45,7 @@ export async function POST(request: Request) {
       if (
         !receipt.success ||
         !purchase.success ||
-        request.headers.get('user-agent') !== SERVER_CHECKOUT_UA
+        !isServerCheckoutUserAgent(request.headers.get('user-agent'))
       ) {
         return badRequest({
           code: 'invalid-purchase-receipt',
@@ -122,7 +122,7 @@ export async function POST(request: Request) {
     );
 
     // Our payment backends use this exact UA. Keep ordinary bot filtering enabled.
-    const isServerCheckout = userAgent === SERVER_CHECKOUT_UA;
+    const isServerCheckout = isServerCheckoutUserAgent(userAgent);
     if (!process.env.DISABLE_BOT_CHECK && !isServerCheckout && isbot(userAgent)) {
       return json({ beep: 'boop' });
     }

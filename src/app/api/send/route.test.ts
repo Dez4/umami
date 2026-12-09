@@ -68,6 +68,8 @@ const updateSessionMock = vi.mocked(updateSession);
 const WEBSITE_ID = '11111111-1111-4111-8111-111111111111';
 const LINK_ID = '22222222-2222-4222-8222-222222222222';
 const PIXEL_ID = '33333333-3333-4333-8333-333333333333';
+const SUPABASE_CHECKOUT_UA =
+  'Mozilla/5.0 (compatible; ServerCheckout/1.0) (variant; SupabaseEdgeRuntime/1.76.0; ref=dodwqfzdvpbftzqsycft)';
 
 const defaultClientInfo = {
   ip: '203.0.113.5',
@@ -176,6 +178,33 @@ describe('idempotent server purchase receipts', () => {
     const response = await callPOST(body(), { headers });
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: { code: 'purchase-receipt-conflict' } });
+  });
+
+  test('accepts production Supabase receipts despite runtime bot classification', async () => {
+    isbotMock.mockReturnValue(true);
+    getClientInfoMock.mockResolvedValue({
+      ...defaultClientInfo,
+      userAgent: SUPABASE_CHECKOUT_UA,
+    } as any);
+    const response = await callPOST(body(), {
+      headers: { ...headers, 'user-agent': SUPABASE_CHECKOUT_UA },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ receipt: { id: receiptId, status: 'created' } });
+    expect(savePurchaseReceipt).toHaveBeenCalledOnce();
+    expect(isbotMock).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    SUPABASE_CHECKOUT_UA.replace('dodwqfzdvpbftzqsycft', 'abcdefghijklmnopqrst'),
+    `${SUPABASE_CHECKOUT_UA} Googlebot`,
+  ])('rejects non-allowlisted runtime UAs before processing a receipt: %s', async userAgent => {
+    const response = await callPOST(body(), { headers: { ...headers, 'user-agent': userAgent } });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'invalid-purchase-receipt', reason: 'user-agent' },
+    });
+    expect(savePurchaseReceipt).not.toHaveBeenCalled();
   });
 
   test('never claims a receipt succeeded after a transaction failure', async () => {
@@ -332,34 +361,41 @@ describe('schema validation', () => {
 });
 
 describe('bot detection gate', () => {
-  test('persists events from the exact server checkout UA despite bot classification', async () => {
+  test.each(['Mozilla/5.0 (compatible; ServerCheckout/1.0)', SUPABASE_CHECKOUT_UA])(
+    'persists events from an allowlisted server checkout UA despite bot classification: %s',
+    async userAgent => {
+      isbotMock.mockReturnValue(true);
+      getClientInfoMock.mockResolvedValue({
+        ...defaultClientInfo,
+        userAgent,
+      } as any);
+
+      const response = await callPOST({
+        type: 'event',
+        payload: {
+          website: WEBSITE_ID,
+          url: '/checkout/success',
+          name: 'purchase_success',
+          data: { revenue: 19.99, currency: 'USD', provider: 'waffo' },
+        },
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.not.toEqual({ beep: 'boop' });
+      expect(saveEventMock).toHaveBeenCalledTimes(1);
+      expect(isbotMock).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([
+    'Googlebot ServerCheckout/1.0',
+    SUPABASE_CHECKOUT_UA.replace('dodwqfzdvpbftzqsycft', 'abcdefghijklmnopqrst'),
+    `${SUPABASE_CHECKOUT_UA} Googlebot`,
+  ])('does not exempt non-allowlisted UAs: %s', async userAgent => {
     isbotMock.mockReturnValue(true);
     getClientInfoMock.mockResolvedValue({
       ...defaultClientInfo,
-      userAgent: 'Mozilla/5.0 (compatible; ServerCheckout/1.0)',
-    } as any);
-
-    const response = await callPOST({
-      type: 'event',
-      payload: {
-        website: WEBSITE_ID,
-        url: '/checkout/success',
-        name: 'purchase_success',
-        data: { revenue: 19.99, currency: 'USD', provider: 'waffo' },
-      },
-    });
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.not.toEqual({ beep: 'boop' });
-    expect(saveEventMock).toHaveBeenCalledTimes(1);
-    expect(isbotMock).not.toHaveBeenCalled();
-  });
-
-  test('does not exempt UAs that only contain the checkout identifier', async () => {
-    isbotMock.mockReturnValue(true);
-    getClientInfoMock.mockResolvedValue({
-      ...defaultClientInfo,
-      userAgent: 'Googlebot ServerCheckout/1.0',
+      userAgent,
     } as any);
 
     const response = await callPOST({ type: 'event', payload: { website: WEBSITE_ID, url: '/' } });
