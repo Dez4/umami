@@ -13,6 +13,7 @@ import { DEFAULT_RESET_DATE } from '@/lib/constants';
 import { getDateRangeValue } from '@/lib/date';
 import { useApp } from '@/store/app';
 import styles from './DashboardRevenue.module.css';
+import { DashboardRevenueConversion } from './DashboardRevenueConversion';
 import {
   DASHBOARD_REVENUE_DOMAINS,
   hasWebsiteScopedFilters,
@@ -123,7 +124,10 @@ export function DashboardRevenue() {
       <dl className={styles.metrics}>
         <div>
           <dt>总收入</dt>
-          <dd>{total ? money.format(total.sum) : '—'}</dd>
+          <dd className={styles.totalAmount}>
+            <span>{total ? money.format(total.sum) : '—'}</span>
+            {total && <DashboardRevenueConversion amount={total.sum} revision={revision} />}
+          </dd>
         </div>
         <div>
           <dt>成交笔数</dt>

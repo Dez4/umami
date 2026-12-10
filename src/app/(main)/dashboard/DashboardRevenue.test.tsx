@@ -29,6 +29,8 @@ vi.mock('@/components/hooks/useTimezone', () => ({
 vi.mock('@/store/app', () => ({
   useApp: (selector: (state: object) => unknown) => selector({ user: { id: state.userId } }),
 }));
+// Currency conversion has its own query/failure tests and never gates the revenue totals.
+vi.mock('./DashboardRevenueConversion', () => ({ DashboardRevenueConversion: () => null }));
 
 import { DashboardRevenue } from './DashboardRevenue';
 import { DASHBOARD_REVENUE_DOMAINS } from './dashboardRevenueData';
