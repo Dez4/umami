@@ -24,6 +24,7 @@ import {
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 });
+const siteCount = DASHBOARD_REVENUE_DOMAINS.length;
 
 export function DashboardRevenue() {
   const { get, useQuery } = useApi();
@@ -37,7 +38,7 @@ export function DashboardRevenue() {
   const [revision, setRevision] = useState(0);
   const scopedFilter = hasWebsiteScopedFilters(filters);
   const allTime = isAllTime || dateRange.value?.endsWith(':all');
-  // The homepage's All time range is derived from its first widget, not all seven sites.
+  // The homepage's All time range is derived from its first widget, not all configured sites.
   const allTimeEnd = useMemo(() => (allTime ? Date.now() : 0), [allTime, revision]);
 
   const websiteQuery = useQuery({
@@ -75,7 +76,7 @@ export function DashboardRevenue() {
     complete &&
     websiteQuery.isSuccess &&
     !fetching &&
-    queries.length === DASHBOARD_REVENUE_DOMAINS.length &&
+    queries.length === siteCount &&
     queries.every(query => query.isSuccess);
   const total = ready ? sumRevenueTotals(queries.map(query => query.data)) : null;
   const failed = websiteQuery.isError || failures.length > 0;
@@ -84,7 +85,7 @@ export function DashboardRevenue() {
   if (scopedFilter) {
     status = '当前 Segment / Cohort 属于单个站点，暂不支持全站收入汇总。请清除此类筛选后查看。';
   } else if (fetching || websiteQuery.isPending) {
-    status = '正在更新 7 个站点的收入，全部完成后显示汇总…';
+    status = `正在更新 ${siteCount} 个站点的收入，全部完成后显示汇总…`;
   } else if (websiteQuery.isError) {
     status = '站点列表加载失败，未显示不完整的收入。请重试。';
   } else if (missing.length > 0) {
@@ -107,7 +108,7 @@ export function DashboardRevenue() {
       <div className={styles.header}>
         <div className={styles.heading}>
           <h2 id="dashboard-revenue-title">全站收入</h2>
-          <p>7 个站点 · USD · 跟随首页时间与筛选</p>
+          <p>{siteCount} 个站点 · USD · 跟随首页时间与筛选</p>
         </div>
         <button
           type="button"
@@ -149,7 +150,7 @@ export function DashboardRevenue() {
 
       {ready && (
         <details className={styles.details}>
-          <summary>查看 7 站明细</summary>
+          <summary>查看 {siteCount} 站明细</summary>
           <ul className={styles.sites}>
             {websites.map((website, index) => (
               <li key={website.id} data-has-revenue={queries[index].data.sum > 0 || undefined}>

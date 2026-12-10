@@ -6,6 +6,9 @@ export const DASHBOARD_REVENUE_DOMAINS = [
   'nflplayoffchances.com',
   'trendclipai.com',
   'ygobuilder.com',
+  'lexihint.com',
+  'iqtestbase.com',
+  'stateentityguide.com',
 ] as const;
 
 export interface RevenueWebsite {

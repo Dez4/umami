@@ -37,7 +37,11 @@ const websites = DASHBOARD_REVENUE_DOMAINS.map((domain, index) => ({
   id: `site-${index}`,
   domain,
 }));
-const page = { data: websites, count: 7, pageSize: 100 };
+const siteCount = websites.length;
+const lastWebsite = websites[siteCount - 1];
+const lastStatsPath = `/websites/${lastWebsite.id}/revenue/stats`;
+const detailsLabel = `查看 ${siteCount} 站明细`;
+const page = { data: websites, count: siteCount, pageSize: 100 };
 const stats = (sum = 0, count = 0) => ({ sum, count, average: 999, unique_count: 999 });
 
 function setup() {
@@ -68,7 +72,7 @@ describe('DashboardRevenue', () => {
     state.filters = {};
   });
 
-  test('shows all seven sites including zero revenue, with weighted AOV and shared filters', async () => {
+  test('shows all configured sites including zero revenue, with weighted AOV and shared filters', async () => {
     state.filters = { country: 'US' };
     state.get.mockImplementation(async (path: string) => {
       if (path === '/websites') return page;
@@ -80,10 +84,11 @@ describe('DashboardRevenue', () => {
     await screen.findByText('$100.00');
     expect(screen.getByText('$33.33')).toBeInTheDocument();
     expect(container.querySelector('[data-dashboard-revenue]')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('查看 7 站明细'));
-    expect(screen.getAllByRole('link')).toHaveLength(7);
-    expect(screen.getAllByText('$0.00')).toHaveLength(5);
-    expect(state.get).toHaveBeenCalledWith('/websites/site-6/revenue/stats', {
+    expect(screen.getByText(`${siteCount} 个站点 · USD · 跟随首页时间与筛选`)).toBeInTheDocument();
+    fireEvent.click(screen.getByText(detailsLabel));
+    expect(screen.getAllByRole('link')).toHaveLength(siteCount);
+    expect(screen.getAllByText('$0.00')).toHaveLength(siteCount - 2);
+    expect(state.get).toHaveBeenCalledWith(lastStatsPath, {
       startAt: 1000,
       endAt: 2000,
       compare: 'prev',
@@ -96,39 +101,39 @@ describe('DashboardRevenue', () => {
     const last = deferred<ReturnType<typeof stats>>();
     state.get.mockImplementation((path: string) => {
       if (path === '/websites') return Promise.resolve(page);
-      if (path.includes('site-6')) return last.promise;
+      if (path === lastStatsPath) return last.promise;
       return Promise.resolve(stats(1, 1));
     });
     const { container } = setup();
-    await waitFor(() => expect(state.get).toHaveBeenCalledTimes(8));
+    await waitFor(() => expect(state.get).toHaveBeenCalledTimes(siteCount + 1));
     expect([...container.querySelectorAll('dd')].map(node => node.textContent)).toEqual([
       '—',
       '—',
       '—',
     ]);
     await act(async () => last.resolve(stats(1, 1)));
-    await screen.findByText('$7.00');
+    await screen.findByText(`$${siteCount.toFixed(2)}`);
   });
 
   test('clears old totals on a date change and never combines old and new responses', async () => {
     const last = deferred<ReturnType<typeof stats>>();
     state.get.mockImplementation((path: string, params: { startAt?: number }) => {
       if (path === '/websites') return Promise.resolve(page);
-      if (params.startAt === 3000 && path.includes('site-6')) return last.promise;
+      if (params.startAt === 3000 && path === lastStatsPath) return last.promise;
       return Promise.resolve(params.startAt === 3000 ? stats(2, 1) : stats(1, 1));
     });
     const { container, rerender } = setup();
-    await screen.findByText('$7.00');
+    await screen.findByText(`$${siteCount.toFixed(2)}`);
     state.date = { startAt: 3000, endAt: 4000 };
     rerender();
-    await waitFor(() => expect(state.get).toHaveBeenCalledTimes(15));
+    await waitFor(() => expect(state.get).toHaveBeenCalledTimes(siteCount * 2 + 1));
     expect([...container.querySelectorAll('dd')].map(node => node.textContent)).toEqual([
       '—',
       '—',
       '—',
     ]);
     await act(async () => last.resolve(stats(2, 1)));
-    await screen.findByText('$14.00');
+    await screen.findByText(`$${(siteCount * 2).toFixed(2)}`);
     expect(screen.getByText('$2.00', { selector: 'dd' })).toBeInTheDocument();
   });
 
@@ -148,8 +153,8 @@ describe('DashboardRevenue', () => {
     ]);
     failing = false;
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
-    await screen.findByText('$7.00');
-    expect(state.get).toHaveBeenCalledTimes(16);
+    await screen.findByText(`$${siteCount.toFixed(2)}`);
+    expect(state.get).toHaveBeenCalledTimes((siteCount + 1) * 2);
   });
 
   test.each(['segment', 'cohort'])(
@@ -163,9 +168,9 @@ describe('DashboardRevenue', () => {
   );
 
   test('does not report a complete total when an allowed site is inaccessible', async () => {
-    state.get.mockResolvedValue({ ...page, data: websites.slice(0, 6), count: 6 });
+    state.get.mockResolvedValue({ ...page, data: websites.slice(0, -1), count: siteCount - 1 });
     setup();
-    await screen.findByText('无法访问以下站点，暂不汇总：ygobuilder.com。');
+    await screen.findByText(`无法访问以下站点，暂不汇总：${lastWebsite.domain}。`);
     expect(state.get).toHaveBeenCalledTimes(1);
   });
 
@@ -179,21 +184,21 @@ describe('DashboardRevenue', () => {
       path === '/websites' ? page : stats(1, 1),
     );
     const { rerender } = setup();
-    await screen.findByText('$7.00');
+    await screen.findByText(`$${siteCount.toFixed(2)}`);
     const calls = () => state.get.mock.calls.filter(([path]) => path !== '/websites');
     expect(calls()[0][1]).toMatchObject({ startAt: 946684800000, compare: 'yoy' });
     const firstEnd = calls()[0][1].endAt;
     expect(calls().every(([, params]) => params.endAt === firstEnd)).toBe(true);
-    fireEvent.click(screen.getByText('查看 7 站明细'));
+    fireEvent.click(screen.getByText(detailsLabel));
     const href = screen.getByRole('link', { name: 'imagetodrawing.com' }).getAttribute('href');
     expect(new URL(href, 'http://localhost').searchParams.get('date')).toBe(
       `range:${946684800000 + 8 * 60 * 60 * 1000}:${firstEnd + 8 * 60 * 60 * 1000}:all`,
     );
     rerender();
-    expect(calls()).toHaveLength(7);
+    expect(calls()).toHaveLength(siteCount);
     fireEvent.click(screen.getByRole('button', { name: '刷新' }));
-    await waitFor(() => expect(calls()).toHaveLength(14));
-    expect(calls()[7][1].endAt).toBeGreaterThanOrEqual(firstEnd);
+    await waitFor(() => expect(calls()).toHaveLength(siteCount * 2));
+    expect(calls()[siteCount][1].endAt).toBeGreaterThanOrEqual(firstEnd);
   });
 
   test("does not reuse another account's website list or revenue cache", async () => {
@@ -203,7 +208,7 @@ describe('DashboardRevenue', () => {
       return stats(1, 1);
     });
     const { container, rerender } = setup();
-    await screen.findByText('$7.00');
+    await screen.findByText(`$${siteCount.toFixed(2)}`);
     state.userId = 'account-b';
     rerender();
     await screen.findByText(/无法访问以下站点/);
