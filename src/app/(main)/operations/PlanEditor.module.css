@@ -1,0 +1,241 @@
+.dialog {
+  --pad: clamp(14px, 3vw, 24px);
+  width: min(740px, 96vw);
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  color: var(--zen-fg);
+  background: var(--zen-surface);
+  border: 1px solid var(--zen-border-muted);
+  border-radius: 18px;
+  box-shadow: 0 20px 80px #0003;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.dialog::backdrop {
+  background: rgb(9 16 32 / 42%);
+  backdrop-filter: blur(3px);
+}
+
+.dialog form {
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+}
+
+.dialog header,
+.dialog footer,
+.heading,
+.title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dialog header,
+.dialog footer {
+  padding: 14px var(--pad);
+  border-block-end: 1px solid var(--zen-border-muted);
+  justify-content: space-between;
+}
+
+.dialog h2 {
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.dialog footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--zen-border-muted);
+  border-bottom: none;
+}
+
+.dialog footer span {
+  margin-inline-end: auto;
+  color: var(--zen-status-error);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.body {
+  padding: 18px var(--pad);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dialog fieldset,
+.identity,
+.fields,
+.task,
+.schedule {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.identity {
+  grid-template-columns: minmax(0, 2fr) minmax(108px, 1fr);
+}
+
+.fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fields label:last-child {
+  grid-column: 1 / -1;
+}
+
+.dialog label {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  color: var(--zen-fg-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.dialog :is(input, textarea, select, button) {
+  min-width: 0;
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 10px;
+  color: var(--zen-fg);
+  background: var(--zen-surface);
+  border: 1px solid var(--zen-border);
+  border-radius: 9px;
+  font: 400 14px / 1.45 var(--zen-font-family);
+}
+
+.dialog textarea {
+  resize: vertical;
+}
+
+.dialog :focus-visible {
+  outline: 2px solid var(--zen-primary);
+  outline-offset: 1px;
+}
+
+.heading {
+  margin-top: 6px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.heading h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.heading span,
+.task small {
+  font-size: 12px;
+  color: var(--zen-fg-muted);
+}
+
+.task {
+  background: var(--zen-surface-raised);
+  border: 1px solid var(--zen-border-muted);
+  border-radius: 13px;
+  padding: 12px;
+  gap: 8px;
+}
+
+.task .warning {
+  background: var(--zen-status-warning-bg);
+  color: var(--zen-status-warning-fg);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.schedule {
+  grid-template-columns: 1fr 1fr 1.55fr 1.35fr;
+  gap: 8px;
+}
+
+.schedule:has(label:nth-child(5)) {
+  grid-template-columns: 1fr 1fr 1.65fr 1.4fr 1.65fr;
+}
+
+.schedule :is(select, input) {
+  font-size: 13px;
+  padding-inline: 6px;
+}
+
+.dialog button {
+  width: auto;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  font-weight: 500;
+  padding-inline: 15px;
+  cursor: pointer;
+}
+
+.dialog :is(header, .title) button {
+  border-color: transparent;
+  background: transparent;
+  color: var(--zen-fg-muted);
+  padding: 7px;
+}
+
+.dialog .add {
+  border-style: dashed;
+  color: var(--zen-fg-muted);
+}
+
+.dialog button:hover {
+  background: var(--zen-interactive-bg-hover);
+  color: var(--zen-fg);
+}
+
+.title button:hover {
+  color: var(--zen-status-error);
+}
+
+.dialog button[type="submit"] {
+  background: var(--zen-primary);
+  color: var(--zen-primary-fg);
+  border-color: transparent;
+}
+
+.dialog button[type="submit"]:hover {
+  filter: brightness(0.93);
+}
+
+.dialog button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+@media (max-width: 700px) {
+  .schedule,
+  .schedule:has(label:nth-child(5)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .schedule label:nth-child(5) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 520px) {
+  .dialog form {
+    max-height: 96dvh;
+  }
+
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dialog footer {
+    flex-wrap: wrap;
+  }
+
+  .dialog footer span {
+    flex-basis: 100%;
+  }
+}

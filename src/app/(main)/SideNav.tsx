@@ -8,6 +8,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from '@umami/react-zen';
+import { CalendarDays } from 'lucide-react';
 import { AdminNav } from '@/app/(main)/admin/AdminNav';
 import { SettingsNav } from '@/app/(main)/settings/SettingsNav';
 import { WebsiteNav } from '@/app/(main)/websites/[websiteId]/WebsiteNav';
@@ -26,9 +27,11 @@ import {
 } from '@/components/icons';
 import { UserButton } from '@/components/input/UserButton';
 import { Logo } from '@/components/svg';
+import { useApp } from '@/store/app';
 
 export function SideNav(props: any) {
   const { t, labels } = useMessages();
+  const showPlans = useApp(state => state.user?.isAdmin) && !process.env.cloudMode;
   const { pathname, renderUrl, websiteId, teamId } = useNavigation();
   const [isCollapsed] = useGlobalState('sidenav-collapsed', false);
 
@@ -41,6 +44,9 @@ export function SideNav(props: any) {
             path: '/dashboard',
             icon: <PanelsLeftBottom />,
           },
+          ...(showPlans
+            ? [{ id: 'operations', label: '运营计划', path: '/operations', icon: <CalendarDays /> }]
+            : []),
         ]
       : []),
     {
