@@ -1,12 +1,14 @@
 'use client';
 import { Loading, useToast } from '@umami/react-zen';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuid } from 'uuid';
 import { BoardContext, type LayoutGetter } from '@/app/(main)/boards/BoardProvider';
 import { getComponentDefinition } from '@/app/(main)/boards/boardComponentRegistry';
 import { useApi, useDashboardQuery, useMessages, useModified } from '@/components/hooks';
 import { BOARD_TYPES } from '@/lib/boards';
 import type { Board, BoardParameters } from '@/lib/types';
+import type { RevenueWebsite } from './dashboardRevenueData';
+import { syncTrafficRows } from './dashboardTraffic';
 
 const createDefaultBoard = (): Partial<Board> => ({
   type: BOARD_TYPES.dashboard,
@@ -42,9 +44,11 @@ function sanitizeBoardParameters(parameters?: BoardParameters): BoardParameters 
 
 export function DashboardProvider({
   editing = false,
+  websites,
   children,
 }: {
   editing?: boolean;
+  websites?: RevenueWebsite[];
   children: ReactNode;
 }) {
   const { data, isFetching, isLoading } = useDashboardQuery();
@@ -99,13 +103,31 @@ export function DashboardProvider({
     return result;
   }, [board, labels.dashboard, messages.saved, mutateAsync, t, toast, touch]);
 
+  const visibleBoard = useMemo(() => {
+    if (editing || !websites) return board;
+    return {
+      ...board,
+      parameters: {
+        ...board.parameters,
+        rows: syncTrafficRows(board.parameters?.rows ?? [], websites),
+      },
+    };
+  }, [board, editing, websites]);
+
   if (isFetching && isLoading) {
     return <Loading placement="absolute" />;
   }
 
   return (
     <BoardContext.Provider
-      value={{ board, editing, updateBoard, saveBoard, isPending, registerLayoutGetter }}
+      value={{
+        board: visibleBoard,
+        editing,
+        updateBoard,
+        saveBoard,
+        isPending,
+        registerLayoutGetter,
+      }}
     >
       {children}
     </BoardContext.Provider>

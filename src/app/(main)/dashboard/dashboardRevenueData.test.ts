@@ -1,10 +1,8 @@
 import { describe, expect, test, vi } from 'vitest';
 import {
-  DASHBOARD_REVENUE_DOMAINS,
   hasWebsiteScopedFilters,
   loadRevenueWebsites,
   normalizeRevenueTotals,
-  selectRevenueWebsites,
   sumRevenueTotals,
 } from './dashboardRevenueData';
 
@@ -44,17 +42,29 @@ describe('dashboard revenue site selection', () => {
     await expect(loadRevenueWebsites(get)).rejects.toThrow('Incomplete website list');
   });
 
-  test('uses exact domain allowlist and flags ambiguous records instead of double counting', () => {
-    const result = selectRevenueWebsites([
-      { id: 'a', domain: 'WWW.FoldPhoto3D.com' },
-      { id: 'a', domain: 'foldphoto3d.com' },
-      { id: 'b', domain: 'foldphoto3d.com' },
-      { id: 'c', domain: 'imagetodrawing.com' },
-      { id: 'd', domain: 'imagetodrawing.com.attacker.test' },
-    ]);
-    expect(result.websites.map(website => website.id)).toEqual(['a', 'b', 'c']);
-    expect(result.duplicates).toEqual(['foldphoto3d.com']);
-    expect(result.missing).toEqual(DASHBOARD_REVENUE_DOMAINS.slice(2));
+  test('includes new sites and distinct team IDs even when domains match', async () => {
+    const sites = [
+      { id: 'new', domain: 'new.example' },
+      { id: 'team', domain: 'new.example' },
+    ];
+    const get = vi.fn().mockResolvedValue({ data: sites, count: 2, pageSize: 100 });
+    expect(await loadRevenueWebsites(get, 'createdAt')).toEqual(sites);
+    expect(get).toHaveBeenCalledWith('/websites', {
+      includeTeams: 'true',
+      orderBy: 'createdAt',
+      pageSize: 100,
+      page: 1,
+    });
+  });
+
+  test('rejects missing metadata or a short final page', async () => {
+    const site = { id: 'one', domain: 'site.example' };
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce({ data: [{ domain: site.domain }], count: 1, pageSize: 100 })
+      .mockResolvedValueOnce({ data: [site], count: 2, pageSize: 100 });
+    await expect(loadRevenueWebsites(get)).rejects.toThrow('Invalid website');
+    await expect(loadRevenueWebsites(get)).rejects.toThrow('Incomplete website list');
   });
 
   test('only segment/cohort require blocking cross-site aggregation', () => {

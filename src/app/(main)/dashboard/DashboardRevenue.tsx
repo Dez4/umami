@@ -1,55 +1,49 @@
 'use client';
 import { useQueries } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import Link from '@/components/common/Link';
 import { useApi } from '@/components/hooks/useApi';
 import { useDateParameters } from '@/components/hooks/useDateParameters';
 import { useDateRange } from '@/components/hooks/useDateRange';
 import { useFilterParameters } from '@/components/hooks/useFilterParameters';
-import { useModified } from '@/components/hooks/useModified';
 import { useNavigation } from '@/components/hooks/useNavigation';
 import { useTimezone } from '@/components/hooks/useTimezone';
 import { DEFAULT_RESET_DATE } from '@/lib/constants';
 import { getDateRangeValue } from '@/lib/date';
-import { useApp } from '@/store/app';
 import styles from './DashboardRevenue.module.css';
 import { DashboardRevenueConversion } from './DashboardRevenueConversion';
 import {
-  DASHBOARD_REVENUE_DOMAINS,
   hasWebsiteScopedFilters,
-  loadRevenueWebsites,
   normalizeRevenueTotals,
-  selectRevenueWebsites,
   sumRevenueTotals,
 } from './dashboardRevenueData';
+import type { useDashboardSites } from './useDashboardSites';
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 });
-const siteCount = DASHBOARD_REVENUE_DOMAINS.length;
 
-export function DashboardRevenue() {
-  const { get, useQuery } = useApi();
+export function DashboardRevenue({ sites }: { sites: ReturnType<typeof useDashboardSites> }) {
+  const { userId, websites, revision, refresh, loading, error } = sites;
+  const siteCount = websites.length;
+  const { get } = useApi();
   const { startAt, endAt } = useDateParameters();
   const { isAllTime, dateRange, compare } = useDateRange();
   const filters = useFilterParameters({ includePagination: false });
-  const { modified } = useModified('websites');
   const { renderUrl } = useNavigation();
   const { fromUtc } = useTimezone();
-  const userId = useApp(state => state.user?.id);
-  const [revision, setRevision] = useState(0);
   const scopedFilter = hasWebsiteScopedFilters(filters);
   const allTime = isAllTime || dateRange.value?.endsWith(':all');
   // The homepage's All time range is derived from its first widget, not all configured sites.
   const allTimeEnd = useMemo(() => (allTime ? Date.now() : 0), [allTime, revision]);
 
-  const websiteQuery = useQuery({
-    queryKey: ['dashboard:revenue:websites', { userId, modified, revision }],
-    queryFn: () => loadRevenueWebsites(get),
-    enabled: !!userId && !scopedFilter,
-    retry: false,
-  });
-  const { websites, missing, duplicates } = selectRevenueWebsites(websiteQuery.data);
-  const complete = missing.length === 0 && duplicates.length === 0;
+  // Separate website IDs may legitimately share a domain (e.g. different teams).
+  const labels = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { domain } of websites) counts.set(domain, (counts.get(domain) ?? 0) + 1);
+    return websites.map(({ domain, name, id }) =>
+      counts.get(domain) > 1 ? `${domain} · ${name || id.slice(0, 8)}` : domain,
+    );
+  }, [websites]);
   const params = {
     startAt: allTime ? Date.parse(`${DEFAULT_RESET_DATE}T00:00:00Z`) : startAt,
     endAt: allTime ? allTimeEnd : endAt,
@@ -62,37 +56,36 @@ export function DashboardRevenue() {
       queryKey: ['dashboard:revenue:stats', { userId, websiteId: website.id, revision, ...params }],
       queryFn: async () =>
         normalizeRevenueTotals(await get(`/websites/${website.id}/revenue/stats`, params)),
-      enabled:
-        !!userId && !scopedFilter && complete && websiteQuery.isSuccess && !websiteQuery.isFetching,
+      enabled: !!userId && !scopedFilter && !loading && !error,
       // Never retain another date/filter's totals while this batch is loading.
       placeholderData: undefined,
       retry: false,
     })),
   });
 
-  const fetching = websiteQuery.isFetching || queries.some(query => query.isFetching);
+  const fetching = loading || queries.some(query => query.isFetching);
   const failures = websites.filter((_, index) => queries[index]?.isError);
   const ready =
     !scopedFilter &&
-    complete &&
-    websiteQuery.isSuccess &&
+    siteCount > 0 &&
+    !error &&
     !fetching &&
     queries.length === siteCount &&
     queries.every(query => query.isSuccess);
   const total = ready ? sumRevenueTotals(queries.map(query => query.data)) : null;
-  const failed = websiteQuery.isError || failures.length > 0;
+  const failed = error || failures.length > 0;
 
   let status = '';
-  if (scopedFilter) {
-    status = '当前 Segment / Cohort 属于单个站点，暂不支持全站收入汇总。请清除此类筛选后查看。';
-  } else if (fetching || websiteQuery.isPending) {
-    status = `正在更新 ${siteCount} 个站点的收入，全部完成后显示汇总…`;
-  } else if (websiteQuery.isError) {
+  if (error) {
     status = '站点列表加载失败，未显示不完整的收入。请重试。';
-  } else if (missing.length > 0) {
-    status = `无法访问以下站点，暂不汇总：${missing.join('、')}。`;
-  } else if (duplicates.length > 0) {
-    status = `以下域名对应多个站点，请先确认绑定，避免重复计算：${duplicates.join('、')}。`;
+  } else if (scopedFilter) {
+    status = '当前 Segment / Cohort 属于单个站点，暂不支持全站收入汇总。请清除此类筛选后查看。';
+  } else if (loading) {
+    status = '正在同步站点…';
+  } else if (fetching) {
+    status = `正在更新 ${siteCount} 个站点的收入，全部完成后显示汇总…`;
+  } else if (!siteCount) {
+    status = '暂无可访问的站点。添加网站后，流量和收入会自动显示在首页。';
   } else if (failures.length > 0) {
     status = `收入加载失败：${failures.map(website => website.domain).join('、')}。未将失败站点计为零。`;
   } else if (!ready) {
@@ -109,13 +102,13 @@ export function DashboardRevenue() {
       <div className={styles.header}>
         <div className={styles.heading}>
           <h2 id="dashboard-revenue-title">全站收入</h2>
-          <p>{siteCount} 个站点 · USD · 跟随首页时间与筛选</p>
+          <p>{loading || error ? '全部站点' : `${siteCount} 个站点`} · USD · 跟随首页时间与筛选</p>
         </div>
         <button
           type="button"
           className={styles.refresh}
-          onClick={() => setRevision(value => value + 1)}
-          disabled={fetching || scopedFilter}
+          onClick={refresh}
+          disabled={fetching || (scopedFilter && !error)}
         >
           {fetching ? '更新中…' : failed ? '重试' : '刷新'}
         </button>
@@ -140,14 +133,7 @@ export function DashboardRevenue() {
       </dl>
 
       {status && (
-        <p
-          className={styles.status}
-          role={
-            !scopedFilter && !fetching && (failed || missing.length > 0 || duplicates.length > 0)
-              ? 'alert'
-              : 'status'
-          }
-        >
+        <p className={styles.status} role={failed && !fetching ? 'alert' : 'status'}>
           {status}
         </p>
       )}
@@ -171,7 +157,7 @@ export function DashboardRevenue() {
                   )}
                   className={styles.link}
                 >
-                  {website.domain}
+                  {labels[index]}
                 </Link>
                 <span>{money.format(queries[index].data.sum)}</span>
                 <span className={styles.orders}>

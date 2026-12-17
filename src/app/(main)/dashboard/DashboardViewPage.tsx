@@ -9,14 +9,16 @@ import { useBoard, useMessages, useNavigation } from '@/components/hooks';
 import { DashboardProvider } from './DashboardProvider';
 import { DashboardRevenue } from './DashboardRevenue';
 import { DashboardViewHeader } from './DashboardViewHeader';
+import { useDashboardSites } from './useDashboardSites';
 
-function DashboardContent() {
+function DashboardContent({ loading }: { loading: boolean }) {
   const { board } = useBoard();
   const { t, messages } = useMessages();
   const rows = board?.parameters?.rows ?? [];
   const hasComponents = rows.some(row => row.columns?.some(column => !!column.component));
 
   if (!hasComponents) {
+    if (loading) return null;
     return <Empty message={t(messages.emptyDashboard)} />;
   }
 
@@ -25,6 +27,7 @@ function DashboardContent() {
 
 export function DashboardViewPage() {
   const { teamId, router } = useNavigation();
+  const sites = useDashboardSites(!teamId);
 
   useEffect(() => {
     if (teamId) {
@@ -37,13 +40,13 @@ export function DashboardViewPage() {
   }
 
   return (
-    <DashboardProvider>
+    <DashboardProvider key={sites.userId} websites={sites.websites}>
       <PageBody>
         <Column data-dashboard-overview="">
           <DashboardViewHeader />
           <BoardControls />
-          <DashboardRevenue />
-          <DashboardContent />
+          <DashboardRevenue sites={sites} />
+          <DashboardContent loading={sites.loading || sites.error} />
         </Column>
       </PageBody>
     </DashboardProvider>

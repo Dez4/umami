@@ -33,9 +33,9 @@ vi.mock('@/store/app', () => ({
 vi.mock('./DashboardRevenueConversion', () => ({ DashboardRevenueConversion: () => null }));
 
 import { DashboardRevenue } from './DashboardRevenue';
-import { DASHBOARD_REVENUE_DOMAINS } from './dashboardRevenueData';
+import { useDashboardSites } from './useDashboardSites';
 
-const websites = DASHBOARD_REVENUE_DOMAINS.map((domain, index) => ({
+const websites = ['one.example', 'two.example', 'daylightverse.com'].map((domain, index) => ({
   id: `site-${index}`,
   domain,
 }));
@@ -46,11 +46,16 @@ const detailsLabel = `查看 ${siteCount} 站明细`;
 const page = { data: websites, count: siteCount, pageSize: 100 };
 const stats = (sum = 0, count = 0) => ({ sum, count, average: 999, unique_count: 999 });
 
+function Summary() {
+  const sites = useDashboardSites();
+  return <DashboardRevenue sites={sites} />;
+}
+
 function setup() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const ui = () => (
     <QueryClientProvider client={client}>
-      <DashboardRevenue />
+      <Summary />
     </QueryClientProvider>
   );
   const result = render(ui());
@@ -150,7 +155,7 @@ describe('DashboardRevenue', () => {
       return stats(1, 1);
     });
     const { container } = setup();
-    expect(await screen.findByRole('alert')).toHaveTextContent('imagetodrawing.com');
+    expect(await screen.findByRole('alert')).toHaveTextContent('two.example');
     expect([...container.querySelectorAll('dd')].map(node => node.textContent)).toEqual([
       '—',
       '—',
@@ -165,18 +170,44 @@ describe('DashboardRevenue', () => {
   test.each(['segment', 'cohort'])(
     'blocks website-scoped %s filters without sending cross-site requests',
     key => {
+      state.get.mockResolvedValue(page);
       state.filters = { [key]: 'site-specific-id' };
       setup();
       expect(screen.getByRole('status')).toHaveTextContent('暂不支持全站收入汇总');
-      expect(state.get).not.toHaveBeenCalled();
+      // The traffic cards still require the account list, never cross-site revenue.
+      expect(state.get).toHaveBeenCalledTimes(1);
+      expect(state.get).toHaveBeenCalledWith('/websites', expect.any(Object));
     },
   );
 
-  test('does not report a complete total when an allowed site is inaccessible', async () => {
-    state.get.mockResolvedValue({ ...page, data: websites.slice(0, -1), count: siteCount - 1 });
+  test('shows only current sites when access changes, including two IDs on the same domain', async () => {
+    const pair = ['East', 'West'].map(name => ({ id: name, domain: 'both.example', name }));
+    state.get.mockImplementation(async (path: string) =>
+      path === '/websites' ? { ...page, data: pair, count: pair.length } : stats(3, 1),
+    );
     setup();
-    await screen.findByText(`无法访问以下站点，暂不汇总：${lastWebsite.domain}。`);
-    expect(state.get).toHaveBeenCalledTimes(1);
+    await screen.findByText('$6.00');
+    fireEvent.click(screen.getByText('查看 2 站明细'));
+    for (const site of pair) {
+      expect(screen.getByRole('link', { name: `both.example · ${site.name}` })).toHaveAttribute(
+        'href',
+        `/websites/${site.id}/revenue`,
+      );
+    }
+    expect(screen.queryByText('daylightverse.com')).not.toBeInTheDocument();
+  });
+
+  test('never reports a subtotal if an account page fails and supports retry', async () => {
+    state.get
+      .mockResolvedValueOnce({ data: [websites[0]], count: 2, pageSize: 1 })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementation(async (path: string) => (path === '/websites' ? page : stats(2, 1)));
+    setup();
+    expect(await screen.findByRole('alert')).toHaveTextContent('站点列表加载失败');
+    expect(state.get).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/站明细/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    await screen.findByText('$6.00');
   });
 
   test('All time covers every site and keeps its endpoint stable until an explicit refresh', async () => {
@@ -195,7 +226,7 @@ describe('DashboardRevenue', () => {
     const firstEnd = calls()[0][1].endAt;
     expect(calls().every(([, params]) => params.endAt === firstEnd)).toBe(true);
     fireEvent.click(screen.getByText(detailsLabel));
-    const href = screen.getByRole('link', { name: 'imagetodrawing.com' }).getAttribute('href');
+    const href = screen.getByRole('link', { name: 'two.example' }).getAttribute('href');
     expect(new URL(href, 'http://localhost').searchParams.get('date')).toBe(
       `range:${946684800000 + 8 * 60 * 60 * 1000}:${firstEnd + 8 * 60 * 60 * 1000}:all`,
     );
@@ -216,7 +247,7 @@ describe('DashboardRevenue', () => {
     await screen.findByText(`$${siteCount.toFixed(2)}`);
     state.userId = 'account-b';
     rerender();
-    await screen.findByText(/无法访问以下站点/);
+    await screen.findByText(/暂无可访问的站点/);
     expect([...container.querySelectorAll('dd')].map(node => node.textContent)).toEqual([
       '—',
       '—',

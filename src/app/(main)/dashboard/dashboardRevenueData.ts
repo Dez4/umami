@@ -1,20 +1,7 @@
-export const DASHBOARD_REVENUE_DOMAINS = [
-  'foldphoto3d.com',
-  'imagetodrawing.com',
-  'easyseatingchart.com',
-  'lyricstotune.com',
-  'nflplayoffchances.com',
-  'trendclipai.com',
-  'ygobuilder.com',
-  'lexihint.com',
-  'iqtestbase.com',
-  'stateentityguide.com',
-  'daylightverse.com',
-] as const;
-
 export interface RevenueWebsite {
   id: string;
   domain: string;
+  name?: string;
 }
 
 export interface RevenueTotals {
@@ -32,6 +19,7 @@ interface WebsitePage {
 // Use the ordinary account endpoint: the admin list includes sites the account may not own.
 export async function loadRevenueWebsites(
   get: (path: string, params: Record<string, unknown>) => Promise<WebsitePage>,
+  orderBy: 'domain' | 'createdAt' = 'domain',
 ): Promise<RevenueWebsite[]> {
   const websites = new Map<string, RevenueWebsite>();
   let page = 1;
@@ -41,7 +29,7 @@ export async function loadRevenueWebsites(
       includeTeams: 'true',
       page,
       pageSize: 100,
-      orderBy: 'domain',
+      orderBy,
     });
 
     if (
@@ -55,41 +43,23 @@ export async function loadRevenueWebsites(
     }
 
     for (const website of result.data) {
+      if (!website?.id || typeof website.domain !== 'string' || !website.domain.trim()) {
+        throw new Error('Invalid website');
+      }
       websites.set(website.id, website);
     }
 
+    if (
+      result.data.length < Math.min(result.pageSize, result.count - (page - 1) * result.pageSize)
+    ) {
+      throw new Error('Incomplete website list');
+    }
     if (page * result.pageSize >= result.count) {
       return [...websites.values()];
     }
 
-    if (result.data.length === 0) {
-      throw new Error('Incomplete website list');
-    }
-
     page++;
   }
-}
-
-export function selectRevenueWebsites(websites: RevenueWebsite[] = []) {
-  const byDomain = new Map<string, RevenueWebsite[]>();
-  const ids = new Set<string>();
-
-  for (const website of websites) {
-    if (!website.id || ids.has(website.id)) continue;
-    ids.add(website.id);
-    const domain = website.domain
-      ?.trim()
-      .toLowerCase()
-      .replace(/^www\./, '');
-    if (!DASHBOARD_REVENUE_DOMAINS.some(allowed => allowed === domain)) continue;
-    byDomain.set(domain, [...(byDomain.get(domain) ?? []), { id: website.id, domain }]);
-  }
-
-  return {
-    websites: DASHBOARD_REVENUE_DOMAINS.flatMap(domain => byDomain.get(domain) ?? []),
-    missing: DASHBOARD_REVENUE_DOMAINS.filter(domain => !byDomain.has(domain)),
-    duplicates: DASHBOARD_REVENUE_DOMAINS.filter(domain => (byDomain.get(domain)?.length ?? 0) > 1),
-  };
 }
 
 export function hasWebsiteScopedFilters(filters: Record<string, unknown>): boolean {
