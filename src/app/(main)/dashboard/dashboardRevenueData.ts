@@ -9,6 +9,7 @@ export const DASHBOARD_REVENUE_DOMAINS = [
   'lexihint.com',
   'iqtestbase.com',
   'stateentityguide.com',
+  'daylightverse.com',
 ] as const;
 
 export interface RevenueWebsite {

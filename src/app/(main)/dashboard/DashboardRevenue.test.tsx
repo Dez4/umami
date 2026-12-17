@@ -78,8 +78,8 @@ describe('DashboardRevenue', () => {
     state.filters = { country: 'US' };
     state.get.mockImplementation(async (path: string) => {
       if (path === '/websites') return page;
-      if (path.includes('site-0')) return stats(10, 2);
-      if (path.includes('site-1')) return stats(90, 1);
+      if (path === '/websites/site-0/revenue/stats') return stats(10, 2);
+      if (path === '/websites/site-1/revenue/stats') return stats(90, 1);
       return { sum: null, count: 0 };
     });
     const { container } = setup();
@@ -89,6 +89,9 @@ describe('DashboardRevenue', () => {
     expect(screen.getByText(`${siteCount} 个站点 · USD · 跟随首页时间与筛选`)).toBeInTheDocument();
     fireEvent.click(screen.getByText(detailsLabel));
     expect(screen.getAllByRole('link')).toHaveLength(siteCount);
+    const daylight = screen.getByRole('link', { name: 'daylightverse.com' });
+    expect(daylight.closest('li')).toHaveTextContent('$0.00');
+    expect(daylight.closest('li')).toHaveTextContent('0 笔');
     expect(screen.getAllByText('$0.00')).toHaveLength(siteCount - 2);
     expect(state.get).toHaveBeenCalledWith(lastStatsPath, {
       startAt: 1000,
@@ -143,7 +146,7 @@ describe('DashboardRevenue', () => {
     let failing = true;
     state.get.mockImplementation(async (path: string) => {
       if (path === '/websites') return page;
-      if (failing && path.includes('site-1')) throw new Error('offline');
+      if (failing && path === '/websites/site-1/revenue/stats') throw new Error('offline');
       return stats(1, 1);
     });
     const { container } = setup();
