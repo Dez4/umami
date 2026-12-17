@@ -99,7 +99,9 @@ describe('getPeriodDateRange', () => {
   });
 
   test('resolves today using the supplied timezone before converting to UTC', () => {
-    const range = getPeriodDateRange('today', 'America/Los_Angeles', NOW);
+    // Keep the input on July 24 in Los Angeles regardless of the runner's timezone.
+    const instant = new Date('2026-07-24T12:00:00Z');
+    const range = getPeriodDateRange('today', 'America/Los_Angeles', instant);
 
     expect(range).toEqual({
       startDate: new Date('2026-07-24T07:00:00.000Z'),

@@ -61,10 +61,11 @@ describe('md5', () => {
 });
 
 describe('getSalt', () => {
-  const date = new Date('2026-09-17T15:30:00Z');
-  const sameDay = new Date('2026-09-17T18:00:00Z');
-  const nextDay = new Date('2026-09-18T15:30:00Z');
-  const nextMonth = new Date('2026-10-17T15:30:00Z');
+  // Rotation uses local calendar boundaries, so construct the fixtures in local time.
+  const date = new Date('2026-09-17T15:30:00');
+  const sameDay = new Date('2026-09-17T18:00:00');
+  const nextDay = new Date('2026-09-18T15:30:00');
+  const nextMonth = new Date('2026-10-17T15:30:00');
 
   test('defaults to monthly rotation when unset or empty', () => {
     const monthly = getSalt('monthly', date);
