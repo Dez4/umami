@@ -4,10 +4,12 @@ import { type Key, useState } from 'react';
 import { SessionModal } from '@/app/(main)/websites/[websiteId]/sessions/SessionModal';
 import { WebsiteControls } from '@/app/(main)/websites/[websiteId]/WebsiteControls';
 import { Panel } from '@/components/common/Panel';
-import { useMessages } from '@/components/hooks';
+import { useMessages, useShare } from '@/components/hooks';
 import { EventsChart } from '@/components/metrics/EventsChart';
 import { MetricsTable } from '@/components/metrics/MetricsTable';
+import { lexihintId } from '@/lib/lexihint';
 import { getItem, setItem } from '@/lib/storage';
+import { ArchiveConversions } from './ArchiveConversions';
 import { EventProperties } from './EventProperties';
 import { EventsDataTable } from './EventsDataTable';
 import { EventsMetricsBar } from './EventsMetricsBar';
@@ -17,6 +19,7 @@ const KEY_NAME = 'umami.events.tab';
 export function EventsPage({ websiteId }) {
   const [tab, setTab] = useState(getItem(KEY_NAME) || 'chart');
   const { t, labels } = useMessages();
+  const share = useShare();
 
   const handleSelect = (value: Key) => {
     setItem(KEY_NAME, value);
@@ -27,6 +30,7 @@ export function EventsPage({ websiteId }) {
     <Column gap="3">
       <WebsiteControls websiteId={websiteId} />
       <EventsMetricsBar websiteId={websiteId} />
+      {websiteId === lexihintId && !share && <ArchiveConversions />}
       <Panel minWidth="0" width="100%" style={{ overflow: 'hidden' }}>
         <Tabs
           selectedKey={tab}
