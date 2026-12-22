@@ -5,9 +5,15 @@ import { CACHE_TOKEN_TYPE, HEATMAP_EVENT_TYPE } from '@/lib/constants';
 import { corsPreflight, withCorsHeaders } from '@/lib/cors';
 import { secret } from '@/lib/crypto';
 import { getClientInfo, hasBlockedIp } from '@/lib/detect';
+import { sanitizeEscReplayUpload } from '@/lib/esc-replay-ingestion';
+import {
+  ESC_REPLAY_ORIGINS,
+  ESC_REPLAY_PRIVACY_VERSION,
+  getEffectiveRecorderConfig,
+  isEscReplayWebsite,
+} from '@/lib/esc-replay-policy';
 import { parseToken } from '@/lib/jwt';
 import { fetchAccount, fetchTeam, isWebsiteCollectionBlocked } from '@/lib/load';
-import { getRecorderConfig } from '@/lib/recorder';
 import { getReplayEventCount } from '@/lib/replay';
 import { parseRequest } from '@/lib/request';
 import { badRequest, forbidden, json, payloadTooLarge, serverError } from '@/lib/response';
@@ -32,6 +38,7 @@ const schema = z.discriminatedUnion('type', [
       website: z.uuid(),
       events: z.array(z.any()).max(200),
       timestamp: unixTimestampParam.optional(),
+      privacyVersion: z.string().max(32).optional(),
     }),
   }),
   z.object({
@@ -105,6 +112,7 @@ export function OPTIONS() {
 }
 
 export async function POST(request: Request) {
+  let escRequest = false;
   try {
     const requestBodySize = await getRequestBodySize(request);
 
@@ -125,7 +133,8 @@ export async function POST(request: Request) {
     }
 
     const { website: websiteId } = body.payload;
-    const events = body.payload.events;
+    escRequest = isEscReplayWebsite(websiteId);
+    let events = body.payload.events;
     const timestamp = body.payload.timestamp;
 
     if (!events?.length) {
@@ -155,6 +164,20 @@ export async function POST(request: Request) {
 
     const { sessionId, visitId } = cache;
 
+    if (escRequest) {
+      if (
+        body.type !== 'record' ||
+        body.payload.privacyVersion !== ESC_REPLAY_PRIVACY_VERSION ||
+        !ESC_REPLAY_ORIGINS.includes(request.headers.get('origin') || '')
+      ) {
+        return withCorsHeaders(forbidden({ message: 'Private recorder required.' }));
+      }
+      // Defense in depth for complete events; bounded fragments were scrubbed
+      // before the private recorder split them for transport.
+      events = sanitizeEscReplayUpload(events, ESC_REPLAY_ORIGINS[0]);
+      if (!events.length) return withCorsHeaders(json({ ok: true }));
+    }
+
     // Query directly to avoid stale Redis cache for recorderEnabled
     const website = await getWebsite(websiteId);
 
@@ -162,7 +185,7 @@ export async function POST(request: Request) {
       return withCorsHeaders(badRequest({ message: 'Website not found.' }));
     }
 
-    const recorderConfig = getRecorderConfig(website.replayConfig);
+    const recorderConfig = getEffectiveRecorderConfig(websiteId, website.replayConfig);
     const replayEnabled = recorderConfig.replayEnabled === true;
     const heatmapEnabled = recorderConfig.heatmapEnabled === true;
 
@@ -262,6 +285,7 @@ export async function POST(request: Request) {
 
     return withCorsHeaders(json({ ok: true }));
   } catch (e) {
+    if (escRequest) return withCorsHeaders(serverError('Replay collection unavailable.'));
     return withCorsHeaders(serverError(e));
   }
 }

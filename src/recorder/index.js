@@ -1,4 +1,10 @@
 import { addCustomEvent, record } from 'rrweb';
+import {
+  ESC_REPLAY_PRIVACY_VERSION,
+  ESC_WEBSITE_ID,
+  sanitizeReplayEvent,
+  sanitizeReplayUrl,
+} from './privacy.js';
 
 (window => {
   const { document } = window;
@@ -23,6 +29,25 @@ import { addCustomEvent, record } from 'rrweb';
   const hostUrl = config('host-url');
 
   if (!website) return;
+
+  const privateReplay = website === ESC_WEBSITE_ID;
+  const permissionCheck = config('permission-check');
+  const permitted = () => {
+    if (!privateReplay) return true;
+    try {
+      return (
+        !!permissionCheck &&
+        typeof window[permissionCheck] === 'function' &&
+        window[permissionCheck]() === true &&
+        !window.navigator.webdriver &&
+        window.navigator.doNotTrack !== '1' &&
+        window.doNotTrack !== '1' &&
+        window.navigator.globalPrivacyControl !== true
+      );
+    } catch {
+      return false;
+    }
+  };
 
   const host =
     hostUrl ||
@@ -63,6 +88,16 @@ import { addCustomEvent, record } from 'rrweb';
   let replayLastChunkIndex = 0;
   let replayStopped = false;
   let heatmapStarted = false;
+  let bootstrapGeneration = 0;
+  let bootstrapPending = false;
+  let recorderConfigLoaded = false;
+  let replaySelection;
+  let privateVisit = null;
+  let visitLastWritten = 0;
+  let durationTimer = null;
+  let replayDeadline = null;
+  let listenersInstalled = false;
+  const pendingRequests = new Set();
 
   const getSessionCache = () => window.umami?.getSession?.()?.cache;
 
@@ -71,6 +106,7 @@ import { addCustomEvent, record } from 'rrweb';
       type,
       payload: {
         website,
+        ...(privateReplay && { privacyVersion: ESC_REPLAY_PRIVACY_VERSION }),
         ...payload,
       },
     });
@@ -121,6 +157,10 @@ import { addCustomEvent, record } from 'rrweb';
   const isReplayFullSnapshot = event => event?.type === RRWEB_EVENT_TYPE.FullSnapshot;
 
   const sendPayload = (type, payload, useKeepalive = false) => {
+    if (!permitted()) {
+      stopReplay(true);
+      return;
+    }
     const cache = getSessionCache();
 
     if (!cache) return;
@@ -129,7 +169,10 @@ import { addCustomEvent, record } from 'rrweb';
 
     const keepalive = useKeepalive && getPayloadSize(body) < 60000;
 
+    const controller = privateReplay ? new AbortController() : null;
+    if (controller) pendingRequests.add(controller);
     return fetch(endpoint, {
+      ...(controller && { signal: controller.signal }),
       keepalive,
       method: 'POST',
       body,
@@ -138,7 +181,11 @@ import { addCustomEvent, record } from 'rrweb';
         'x-umami-cache': cache,
       },
       credentials: 'omit',
-    }).catch(() => {});
+    })
+      .catch(() => {})
+      .finally(() => {
+        if (controller) pendingRequests.delete(controller);
+      });
   };
 
   const sendReplayChunk = (events, timestamp, useKeepalive = false) => {
@@ -307,13 +354,22 @@ import { addCustomEvent, record } from 'rrweb';
     scheduleHeatmapFlush();
   };
 
-  const stopReplay = () => {
-    if (replayStopped) return;
-
+  const stopReplay = (discard = false) => {
     replayStopped = true;
-
     if (replayFlushTimer) clearInterval(replayFlushTimer);
-    flushReplay();
+    replayFlushTimer = null;
+    if (durationTimer) clearTimeout(durationTimer);
+    durationTimer = null;
+    if (discard) {
+      replayBuffer = [];
+      heatmapBuffer = [];
+      bootstrapGeneration += 1;
+      bootstrapPending = false;
+      for (const controller of pendingRequests) controller.abort();
+      pendingRequests.clear();
+    } else {
+      flushReplay();
+    }
 
     if (replayStopFn) {
       replayStopFn();
@@ -340,6 +396,53 @@ import { addCustomEvent, record } from 'rrweb';
     if (value <= 0) return false;
 
     return Math.random() <= value;
+  };
+
+  // Keep only a sampling decision and timing budget, never an analytics identifier.
+  // A reload or consent toggle must not reroll the sample or restart five minutes.
+  const privateVisitKey = 'umami:esc-replay:visit:v1';
+  const preparePrivateVisit = () => {
+    if (!privateReplay) return true;
+    try {
+      const now = Date.now();
+      if (!privateVisit) {
+        let stored = null;
+        const serialized = window.sessionStorage.getItem(privateVisitKey);
+        try {
+          stored = JSON.parse(serialized);
+        } catch {
+          /* invalid local value */
+        }
+        if (
+          stored &&
+          typeof stored.sampled === 'boolean' &&
+          Number.isFinite(stored.deadline) &&
+          Number.isFinite(stored.lastSeen) &&
+          stored.lastSeen <= now &&
+          now - stored.lastSeen < 1800000 &&
+          stored.deadline <= now + 300000
+        ) {
+          privateVisit = stored;
+        } else {
+          privateVisit = {
+            sampled: shouldSample(sampleRate),
+            deadline: now + maxDuration,
+            lastSeen: now,
+          };
+        }
+        replaySelection = privateVisit.sampled;
+        replayDeadline = privateVisit.deadline;
+      }
+      if (!visitLastWritten || now - visitLastWritten >= 5000) {
+        privateVisit.lastSeen = now;
+        window.sessionStorage.setItem(privateVisitKey, JSON.stringify(privateVisit));
+        visitLastWritten = now;
+      }
+      return true;
+    } catch {
+      stopReplay(true);
+      return false;
+    }
   };
 
   const measureElementWidth = element => {
@@ -444,13 +547,26 @@ import { addCustomEvent, record } from 'rrweb';
   };
 
   const beginReplayCapture = () => {
+    if (!permitted() || replayStopFn || (replayDeadline && Date.now() >= replayDeadline)) return;
+    replayStopped = false;
     replayStartTime = Date.now();
+    if (!replayDeadline) replayDeadline = replayStartTime + maxDuration;
+    durationTimer = setTimeout(() => stopReplay(), Math.max(0, replayDeadline - Date.now()));
 
     replayFlushTimer = setInterval(() => flushReplay(), REPLAY_FLUSH_INTERVAL);
 
     replayStopFn = record({
-      emit(event) {
+      emit(rawEvent) {
+        if (!permitted()) {
+          stopReplay(true);
+          return;
+        }
         if (replayStopped) return;
+        if (!preparePrivateVisit()) return;
+        const event = privateReplay
+          ? sanitizeReplayEvent(rawEvent, window.location.href)
+          : rawEvent;
+        if (!event) return;
 
         if (Date.now() - replayStartTime > maxDuration) {
           stopReplay();
@@ -490,7 +606,7 @@ import { addCustomEvent, record } from 'rrweb';
           flushReplay();
         }
       },
-      ...getMaskConfig(maskLevel),
+      ...getMaskConfig(privateReplay ? 'strict' : maskLevel),
       inlineStylesheet: true,
       slimDOMOptions: {
         script: true,
@@ -505,7 +621,11 @@ import { addCustomEvent, record } from 'rrweb';
       recordCanvas: false,
       recordCrossOriginIframes: false,
       checkoutEveryNms: 30000,
-      ...(blockSelector && { blockSelector }),
+      ...((privateReplay || blockSelector) && {
+        blockSelector: privateReplay
+          ? '[data-esc-replay-block], iframe, canvas, img, video, audio, object, embed, input[type=hidden]'
+          : blockSelector,
+      }),
     });
 
     if (replayStopped && replayStopFn) {
@@ -648,7 +768,7 @@ import { addCustomEvent, record } from 'rrweb';
   };
 
   const waitForSession = (callback, attempts = 0) => {
-    if (attempts > 50) return;
+    if (attempts > 50 || !permitted()) return;
 
     if (getSessionCache()) {
       callback();
@@ -659,8 +779,11 @@ import { addCustomEvent, record } from 'rrweb';
   };
 
   const startCaptures = () => {
-    const shouldRecordReplay = replayEnabled && shouldSample(sampleRate);
-    const shouldRecordHeatmap = heatmapEnabled && shouldSample(heatmapSampleRate);
+    if (!permitted()) return;
+    if (!preparePrivateVisit()) return;
+    const shouldRecordReplay =
+      replayEnabled && (privateReplay ? replaySelection : shouldSample(sampleRate));
+    const shouldRecordHeatmap = !privateReplay && heatmapEnabled && shouldSample(heatmapSampleRate);
 
     if (shouldRecordHeatmap) {
       beginHeatmapCapture();
@@ -674,6 +797,8 @@ import { addCustomEvent, record } from 'rrweb';
       return;
     }
 
+    if (listenersInstalled) return;
+    listenersInstalled = true;
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         flushReplay(true);
@@ -690,41 +815,95 @@ import { addCustomEvent, record } from 'rrweb';
   };
 
   const bootstrap = async () => {
+    if (
+      !permitted() ||
+      bootstrapPending ||
+      replayStopFn ||
+      (replayDeadline && Date.now() >= replayDeadline)
+    )
+      return;
+    const generation = bootstrapGeneration;
+    const ready = () => {
+      if (generation !== bootstrapGeneration || !permitted()) return;
+      waitForSession(() => {
+        if (generation === bootstrapGeneration && permitted()) startCaptures();
+      });
+    };
+    const whenReady = () => {
+      if (!replayEnabled && !heatmapEnabled) return;
+      if (document.readyState === 'complete') ready();
+      else
+        document.addEventListener('readystatechange', () => {
+          if (document.readyState === 'complete') ready();
+        });
+    };
+    if (privateReplay && recorderConfigLoaded) {
+      whenReady();
+      return;
+    }
+    bootstrapPending = true;
+    const controller = privateReplay ? new AbortController() : null;
+    if (controller) pendingRequests.add(controller);
     try {
-      const response = await fetch(configEndpoint, { credentials: 'omit' });
-
-      if (!response.ok) return;
-
+      const response = await fetch(configEndpoint, {
+        credentials: 'omit',
+        ...(controller && { signal: controller.signal }),
+      });
+      if (!response.ok || generation !== bootstrapGeneration || !permitted()) return;
       const data = await response.json();
-
+      if (generation !== bootstrapGeneration || !permitted()) return;
+      recorderConfigLoaded = true;
       if (!data?.enabled) return;
-
       replayEnabled = data.replayEnabled === true;
-      heatmapEnabled = data.heatmapEnabled === true;
-
+      heatmapEnabled = !privateReplay && data.heatmapEnabled === true;
       if (typeof data.sampleRate === 'number') sampleRate = data.sampleRate;
       if (typeof data.heatmapSampleRate === 'number') heatmapSampleRate = data.heatmapSampleRate;
       if (typeof data.maskLevel === 'string') maskLevel = data.maskLevel;
       if (typeof data.maxDuration === 'number') maxDuration = data.maxDuration;
       if (typeof data.blockSelector === 'string') blockSelector = data.blockSelector;
+      if (privateReplay) maxDuration = Math.min(300000, Math.max(1000, maxDuration));
+      whenReady();
     } catch {
-      return;
-    }
-
-    if (!replayEnabled && !heatmapEnabled) {
-      return;
-    }
-
-    if (document.readyState === 'complete') {
-      waitForSession(startCaptures);
-    } else {
-      document.addEventListener('readystatechange', () => {
-        if (document.readyState === 'complete') {
-          waitForSession(startCaptures);
-        }
-      });
+      // Fail closed on config/network errors.
+    } finally {
+      if (controller) pendingRequests.delete(controller);
+      if (generation === bootstrapGeneration) bootstrapPending = false;
     }
   };
 
+  if (privateReplay) {
+    const refresh = () => {
+      if (!permitted()) stopReplay(true);
+      else void bootstrap();
+    };
+    window.umamiReplay = {
+      refresh,
+      stop: ({ discard = true } = {}) => stopReplay(discard),
+    };
+    window.addEventListener('easyseatingchart:replay-permission', refresh);
+    window.addEventListener('storage', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    // Heatmaps are disabled for ESC, so their navigation hook is intentionally unused.
+    // Observe SPA transitions separately and stop before capturing a private destination.
+    let previousUrl = sanitizeReplayUrl(window.location.href, window.location.href);
+    const onNavigation = () => {
+      refresh();
+      if (!permitted() || replayStopped || !replayStopFn) return;
+      const url = sanitizeReplayUrl(window.location.href, window.location.href);
+      if (url !== previousUrl) {
+        previousUrl = url;
+        addCustomEvent('url-change', { url });
+      }
+    };
+    for (const method of ['pushState', 'replaceState']) {
+      const original = window.history[method];
+      window.history[method] = function (...args) {
+        const result = original.apply(this, args);
+        onNavigation();
+        return result;
+      };
+    }
+    window.addEventListener('popstate', onNavigation);
+  }
   bootstrap();
 })(window);

@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { getClientInfo, hasBlockedIp } from '@/lib/detect';
+import { ESC_REPLAY_WEBSITE_ID } from '@/lib/esc-replay-policy';
 import { parseToken } from '@/lib/jwt';
 import { parseRequest } from '@/lib/request';
 import { getWebsite } from '@/queries/prisma';
@@ -40,6 +41,7 @@ const parseRequestMock = vi.mocked(parseRequest);
 beforeEach(() => {
   vi.clearAllMocks();
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe('record route CORS', () => {
   test('handles preflight requests', async () => {
@@ -71,6 +73,98 @@ describe('record route CORS', () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
+  });
+});
+
+describe('ESC private recorder ingestion', () => {
+  beforeEach(() => {
+    vi.stubEnv('CRON_SECRET', 'fictional-cron-secret-for-isolated-tests-only');
+    vi.stubEnv('DATABASE_URL', 'postgresql://fake:fake@localhost/test');
+    vi.stubEnv('CLICKHOUSE_URL', '');
+    vi.mocked(parseToken).mockResolvedValue({
+      type: 'cache',
+      websiteId: ESC_REPLAY_WEBSITE_ID,
+      sessionId: '33333333-3333-4333-8333-333333333333',
+      visitId: '44444444-4444-4444-8444-444444444444',
+    });
+    vi.mocked(getWebsite).mockResolvedValue({
+      id: ESC_REPLAY_WEBSITE_ID,
+      recorderEnabled: true,
+      replayConfig: { replayEnabled: true, heatmapEnabled: true, maskLevel: 'moderate' },
+    } as any);
+    vi.mocked(getClientInfo).mockResolvedValue({
+      ip: '127.0.0.1',
+      userAgent: 'Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36',
+    } as any);
+    vi.mocked(hasBlockedIp).mockReturnValue(false);
+  });
+  const events = [
+    {
+      type: 4,
+      timestamp: 1_700_000_000_000,
+      data: {
+        href: 'https://easyseatingchart.com/en?email=private@example.test#access_token=SECRET',
+        width: 1200,
+        height: 800,
+      },
+    },
+    {
+      type: 3,
+      timestamp: 1_700_000_001_000,
+      data: {
+        source: 5,
+        id: 15,
+        text: 'Fictional Alice private@example.test SECRET',
+        isChecked: false,
+      },
+    },
+  ];
+  async function post({
+    privacyVersion = 'esc-v1',
+    origin = 'https://easyseatingchart.com',
+    type = 'record',
+  } = {}) {
+    parseRequestMock.mockResolvedValue({
+      body: { type, payload: { website: ESC_REPLAY_WEBSITE_ID, events, privacyVersion } },
+      error: undefined,
+    } as any);
+    return POST(
+      new Request('https://fake/api/record', {
+        method: 'POST',
+        headers: { origin, 'x-umami-cache': 'fake-session-token' },
+      }),
+    );
+  }
+  test('legacy clients and non-production origins cannot save replays', async () => {
+    expect((await post({ privacyVersion: '' })).status).toBe(403);
+    expect((await post({ origin: 'http://localhost:3107' })).status).toBe(403);
+    expect((await post({ origin: 'https://preview.pages.dev' })).status).toBe(403);
+    expect(saveRecording).not.toHaveBeenCalled();
+  });
+  test('heatmaps remain disabled even when website configuration tries to enable them', async () => {
+    expect((await post({ type: 'heatmap' })).status).toBe(403);
+    expect(saveRecording).not.toHaveBeenCalled();
+  });
+  test('rescrubs complete events before storage', async () => {
+    expect((await post()).status).toBe(200);
+    expect(saveRecording).toHaveBeenCalledOnce();
+    const stored = JSON.stringify(vi.mocked(saveRecording).mock.calls[0][0]);
+    expect(stored).not.toMatch(/private@example|SECRET|Fictional Alice|access_token/);
+    expect(stored).toContain('https://easyseatingchart.com/en');
+  });
+  test('missing cleanup secret stops storage', async () => {
+    vi.stubEnv('CRON_SECRET', '');
+    const response = await post();
+    expect(await response.json()).toMatchObject({ ok: false, reason: 'replay_disabled' });
+    expect(saveRecording).not.toHaveBeenCalled();
+  });
+  test('storage errors neither log content nor return it', async () => {
+    vi.mocked(saveRecording).mockRejectedValueOnce(new Error('SECRET SQL private@example.test'));
+    const log = vi.spyOn(console, 'log');
+    const response = await post();
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toMatch(/SECRET|SQL|private@example/);
+    expect(log).not.toHaveBeenCalled();
   });
 });
 
