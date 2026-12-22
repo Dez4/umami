@@ -2,6 +2,8 @@ import { addCustomEvent, record } from 'rrweb';
 import {
   ESC_REPLAY_PRIVACY_VERSION,
   ESC_WEBSITE_ID,
+  ITD_REPLAY_PRIVACY_VERSION,
+  ITD_WEBSITE_ID,
   sanitizeReplayEvent,
   sanitizeReplayUrl,
 } from './privacy.js';
@@ -30,7 +32,9 @@ import {
 
   if (!website) return;
 
-  const privateReplay = website === ESC_WEBSITE_ID;
+  const drawingReplay = website === ITD_WEBSITE_ID;
+  const privateReplay = drawingReplay || website === ESC_WEBSITE_ID;
+  const privacyVersion = drawingReplay ? ITD_REPLAY_PRIVACY_VERSION : ESC_REPLAY_PRIVACY_VERSION;
   const permissionCheck = config('permission-check');
   const permitted = () => {
     if (!privateReplay) return true;
@@ -106,7 +110,7 @@ import {
       type,
       payload: {
         website,
-        ...(privateReplay && { privacyVersion: ESC_REPLAY_PRIVACY_VERSION }),
+        ...(privateReplay && { privacyVersion }),
         ...payload,
       },
     });
@@ -181,6 +185,7 @@ import {
         'x-umami-cache': cache,
       },
       credentials: 'omit',
+      ...(drawingReplay && { referrerPolicy: 'no-referrer' }),
     })
       .catch(() => {})
       .finally(() => {
@@ -400,7 +405,7 @@ import {
 
   // Keep only a sampling decision and timing budget, never an analytics identifier.
   // A reload or consent toggle must not reroll the sample or restart five minutes.
-  const privateVisitKey = 'umami:esc-replay:visit:v1';
+  const privateVisitKey = drawingReplay ? 'umami:itd-replay:visit:v1' : 'umami:esc-replay:visit:v1';
   const preparePrivateVisit = () => {
     if (!privateReplay) return true;
     try {
@@ -623,7 +628,9 @@ import {
       checkoutEveryNms: 30000,
       ...((privateReplay || blockSelector) && {
         blockSelector: privateReplay
-          ? '[data-esc-replay-block], iframe, canvas, img, video, audio, object, embed, input[type=hidden]'
+          ? drawingReplay
+            ? '.rr-block, iframe, canvas, img:not(button img), video, audio, object, embed, input, textarea, [contenteditable]'
+            : '[data-esc-replay-block], iframe, canvas, img, video, audio, object, embed, input[type=hidden]'
           : blockSelector,
       }),
     });
@@ -847,6 +854,7 @@ import {
     try {
       const response = await fetch(configEndpoint, {
         credentials: 'omit',
+        ...(drawingReplay && { referrerPolicy: 'no-referrer' }),
         ...(controller && { signal: controller.signal }),
       });
       if (!response.ok || generation !== bootstrapGeneration || !permitted()) return;
@@ -861,6 +869,7 @@ import {
       if (typeof data.maskLevel === 'string') maskLevel = data.maskLevel;
       if (typeof data.maxDuration === 'number') maxDuration = data.maxDuration;
       if (typeof data.blockSelector === 'string') blockSelector = data.blockSelector;
+      if (drawingReplay) sampleRate = Math.min(0.2, sampleRate);
       if (privateReplay) maxDuration = Math.min(300000, Math.max(1000, maxDuration));
       whenReady();
     } catch {
@@ -880,10 +889,14 @@ import {
       refresh,
       stop: ({ discard = true } = {}) => stopReplay(discard),
     };
-    window.addEventListener('easyseatingchart:replay-permission', refresh);
+    window.addEventListener(
+      drawingReplay ? 'itd:replay-permission' : 'easyseatingchart:replay-permission',
+      refresh,
+    );
+    if (drawingReplay) window.addEventListener('hashchange', refresh);
     window.addEventListener('storage', refresh);
     document.addEventListener('visibilitychange', refresh);
-    // Heatmaps are disabled for ESC, so their navigation hook is intentionally unused.
+    // Heatmaps are disabled for private sites, so their navigation hook is intentionally unused.
     // Observe SPA transitions separately and stop before capturing a private destination.
     let previousUrl = sanitizeReplayUrl(window.location.href, window.location.href);
     const onNavigation = () => {

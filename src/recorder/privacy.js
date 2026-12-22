@@ -1,12 +1,36 @@
-// The ESC recorder deliberately keeps geometry and interactions, not user content.
+// The private recorder deliberately keeps geometry and interactions, not user content.
 // Run this before buffering/fragmentation: masking only the rendered text is insufficient.
 export const ESC_WEBSITE_ID = '6e28a7a1-7e48-47b7-975e-71cbfa884afb';
 export const ESC_REPLAY_PRIVACY_VERSION = 'esc-v1';
+export const ITD_WEBSITE_ID = '61483c25-a1d6-49c9-93a3-c183d26a48e3';
+export const ITD_REPLAY_PRIVACY_VERSION = 'itd-v1';
+const drawingPaths = new Set([
+  '/',
+  '/pricing',
+  '/checkout',
+  '/showcase',
+  '/blog/best-ai-photo-to-sketch-tools-2026',
+  '/h3-image',
+  '/pet-photo-to-sketch',
+  '/house-photo-to-watercolor',
+  '/photo-to-watercolor',
+  '/photo-to-line-art',
+  '/photo-to-coloring-page',
+  '/photo-to-pencil-sketch',
+  '/photo-to-cartoon',
+  '/photo-to-charcoal-drawing',
+  '/photo-to-coloring-book',
+  '/photo-to-tattoo-stencil',
+  '/christmas-coloring-pages',
+  '/christmas-coloring-pages/santa',
+  '/christmas-coloring-pages/tree',
+  '/christmas-coloring-pages/for-adults',
+]);
 const MASK = '•••';
 const SAFE_NUMERIC_ATTRIBUTE =
   /^(?:width|height|rows|cols|rowspan|colspan|tabindex|rr_width|rr_height|rr_scrollLeft|rr_scrollTop)$/;
 const SAFE_ENUM_ATTRIBUTE =
-  /^(?:type|role|dir|lang|rel|disabled|checked|selected|multiple|hidden|readonly|aria-hidden|aria-expanded|aria-selected|aria-disabled)$/;
+  /^(?:type|role|dir|lang|rel|disabled|checked|selected|multiple|hidden|readonly|aria-hidden|aria-pressed|aria-expanded|aria-selected|aria-disabled)$/;
 
 export function sanitizeReplayUrl(value, baseUrl) {
   try {
@@ -14,6 +38,9 @@ export function sanitizeReplayUrl(value, baseUrl) {
     const base = new URL(baseUrl);
     // Only the locale and public page name are retained. Unknown/private paths are omitted.
     if (url.origin !== base.origin) return '';
+    if (/^https:\/\/(?:www\.)?imagetodrawing\.com$/.test(base.origin)) {
+      return drawingPaths.has(url.pathname) ? base.origin + url.pathname : '';
+    }
     const match = url.pathname.match(
       /^\/(en|es|fr|de|ja|ko|zh|zh-tw)(?:\/(pricing|checkout|wedding-seating-chart-maker|classroom-seating-chart-maker|random-seating-chart-generator|seating-arrangement-guide|seating-chart-template|wedding-seating-chart-template|classroom-seating-chart-template|free-printable-seating-chart|wedding-seating-chart-ideas|classroom-seating-arrangement-ideas|what-is-a-seating-chart|how-to-use|blog))?\/?$/,
     );

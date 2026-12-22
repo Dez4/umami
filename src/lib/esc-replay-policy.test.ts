@@ -3,6 +3,7 @@ import {
   ESC_REPLAY_WEBSITE_ID,
   getEffectiveRecorderConfig,
   hasReplayCronAuthorization,
+  ITD_REPLAY_WEBSITE_ID,
   replayRetentionCutoff,
 } from './esc-replay-policy';
 
@@ -14,43 +15,53 @@ function configure() {
   vi.stubEnv('CLICKHOUSE_URL', '');
 }
 
-describe('ESC replay policy', () => {
-  test('forces strict privacy while preserving an explicit off switch', () => {
+describe('private replay policy', () => {
+  test.each([
+    [ESC_REPLAY_WEBSITE_ID, '[data-esc-replay-block]'],
+    [ITD_REPLAY_WEBSITE_ID, '.rr-block'],
+  ])('forces strict privacy and preserves the off switch on %s', (websiteId, blockSelector) => {
     configure();
     const unsafe = {
       replayEnabled: true,
       heatmapEnabled: true,
       maskLevel: 'moderate',
       sampleRate: 1,
+      blockSelector: '',
+      maxDuration: 600000,
     };
-    expect(getEffectiveRecorderConfig(ESC_REPLAY_WEBSITE_ID, unsafe)).toEqual({
+    const config = getEffectiveRecorderConfig(websiteId, unsafe);
+    expect(config).toEqual({
       replayEnabled: true,
       heatmapEnabled: false,
       sampleRate: 0.2,
       heatmapSampleRate: 0,
       maskLevel: 'strict',
       maxDuration: 300000,
-      blockSelector: '[data-esc-replay-block]',
+      blockSelector,
     });
-    expect(getEffectiveRecorderConfig(ESC_REPLAY_WEBSITE_ID, {}).replayEnabled).toBe(false);
+    expect(getEffectiveRecorderConfig(websiteId.toUpperCase(), unsafe)).toEqual(config);
+    expect(getEffectiveRecorderConfig(websiteId, {}).replayEnabled).toBe(false);
   });
   test('does not alter other websites', () => {
     configure();
     const config = { replayEnabled: true, heatmapEnabled: true, maskLevel: 'moderate' };
     expect(getEffectiveRecorderConfig('another-site', config)).toEqual(config);
   });
-  test('fails closed without cleanup secret or supported storage', () => {
-    configure();
-    vi.stubEnv('CRON_SECRET', '');
-    expect(
-      getEffectiveRecorderConfig(ESC_REPLAY_WEBSITE_ID, { replayEnabled: true }).replayEnabled,
-    ).toBe(false);
-    vi.stubEnv('CRON_SECRET', secret);
-    vi.stubEnv('CLICKHOUSE_URL', 'http://fake');
-    expect(
-      getEffectiveRecorderConfig(ESC_REPLAY_WEBSITE_ID, { replayEnabled: true }).replayEnabled,
-    ).toBe(false);
-  });
+  test.each([ESC_REPLAY_WEBSITE_ID, ITD_REPLAY_WEBSITE_ID])(
+    'fails closed without cleanup secret or supported storage on %s',
+    websiteId => {
+      configure();
+      vi.stubEnv('CRON_SECRET', '');
+      expect(getEffectiveRecorderConfig(websiteId, { replayEnabled: true }).replayEnabled).toBe(
+        false,
+      );
+      vi.stubEnv('CRON_SECRET', secret);
+      vi.stubEnv('CLICKHOUSE_URL', 'http://fake');
+      expect(getEffectiveRecorderConfig(websiteId, { replayEnabled: true }).replayEnabled).toBe(
+        false,
+      );
+    },
+  );
   test('only accepts the exact configured Bearer secret; query strings do not authenticate', () => {
     configure();
     const request = (authorization?: string) =>

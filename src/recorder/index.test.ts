@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { ESC_WEBSITE_ID } from './privacy';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { ESC_WEBSITE_ID, ITD_WEBSITE_ID, sanitizeReplayUrl } from './privacy';
 
 const state = vi.hoisted(() => ({
   emit: null as null | ((event: any) => void),
@@ -266,4 +266,176 @@ test('oversized snapshots are sanitized before splitting into upload fragments',
     .join('');
   expect(combined).not.toContain('FICTIONAL_SECRET');
   expect(JSON.parse(combined).data.node.childNodes).toHaveLength(12000);
+});
+
+describe('ImageToDrawing private recorder', () => {
+  const host = 'https://imagetodrawing.com';
+  const visitKey = 'umami:itd-replay:visit:v1';
+  const visit = () => JSON.parse(window.sessionStorage.getItem(visitKey) ?? 'null');
+  const uploads = () => fetchMock.mock.calls.filter(([url]) => url === `${host}/api/record`);
+
+  beforeEach(() => {
+    const script = document.currentScript as HTMLScriptElement;
+    script.src = `${host}/p/recorder.js`;
+    script.setAttribute('data-website-id', ITD_WEBSITE_ID);
+    script.setAttribute('data-host-url', host);
+    script.setAttribute('data-permission-check', 'beforeDrawingReplay');
+    win.beforeDrawingReplay = () => allowed;
+    const windowListeners = vi.spyOn(window, 'addEventListener');
+    const documentListeners = vi.spyOn(document, 'addEventListener');
+    vi.spyOn(Math, 'random').mockReturnValue(0.19999);
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...config, maxDuration: 900000, blockSelector: '.unsafe' }),
+    });
+    return () => {
+      // The module installs persistent permission listeners on each simulated page load.
+      for (const [name, listener] of windowListeners.mock.calls) {
+        window.removeEventListener(name, listener);
+      }
+      for (const [name, listener] of documentListeners.mock.calls) {
+        document.removeEventListener(name, listener);
+      }
+      delete win.beforeDrawingReplay;
+    };
+  });
+
+  test('ITD permission events start strict capture and abort uploads and discard buffers on withdrawal', async () => {
+    await import('./index.js');
+    await tick();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(state.record).not.toHaveBeenCalled();
+
+    allowed = true;
+    window.dispatchEvent(new Event('itd:replay-permission'));
+    await tick();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${host}/api/websites/${ITD_WEBSITE_ID}/recorder`,
+      expect.objectContaining({ credentials: 'omit', referrerPolicy: 'no-referrer' }),
+    );
+    expect(state.record).toHaveBeenCalledTimes(1);
+    const options = state.record.mock.calls[0][0];
+    expect(options).toMatchObject({
+      maskAllInputs: true,
+      maskTextSelector: '*',
+      recordCanvas: false,
+      recordCrossOriginIframes: false,
+    });
+    const fixture = document.createElement('main');
+    fixture.innerHTML =
+      '<section class="rr-block"></section><canvas></canvas><img><input><textarea></textarea><div contenteditable></div><iframe></iframe>';
+    for (const element of Array.from(fixture.children)) {
+      expect(element.matches(options.blockSelector)).toBe(true);
+    }
+    expect(document.createElement('button').matches(options.blockSelector)).toBe(false);
+
+    fetchMock.mockImplementationOnce(() => new Promise(() => {}));
+    options.emit({
+      type: 2,
+      timestamp: 1,
+      data: {
+        node: { type: 0, id: 1, childNodes: [{ type: 3, id: 2, textContent: 'PRIVATE_UPLOAD' }] },
+      },
+    });
+    expect(uploads()).toHaveLength(1);
+    const request = uploads()[0][1];
+    expect(request).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
+    expect(JSON.parse(request.body)).toMatchObject({
+      type: 'record',
+      payload: { website: ITD_WEBSITE_ID, privacyVersion: 'itd-v1' },
+    });
+    expect(request.body).not.toContain('PRIVATE_UPLOAD');
+    options.emit({ type: 3, timestamp: 2, data: { source: 5, id: 1, text: 'PRIVATE_TEXT' } });
+    allowed = false;
+    window.dispatchEvent(new Event('itd:replay-permission'));
+    expect(request.signal.aborted).toBe(true);
+    expect(state.stop).toHaveBeenCalledTimes(1);
+    allowed = true;
+    window.dispatchEvent(new Event('itd:replay-permission'));
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(state.record).toHaveBeenCalledTimes(2);
+    expect(uploads()).toHaveLength(1);
+  });
+
+  test('caps sampling at 20% even with a 100% server setting and keeps an unsampled decision', async () => {
+    allowed = true;
+    vi.mocked(Math.random).mockReturnValue(0.20001);
+    await import('./index.js');
+    await tick();
+    expect(visit().sampled).toBe(false);
+    expect(window.sessionStorage.getItem('umami:esc-replay:visit:v1')).toBeNull();
+    vi.mocked(Math.random).mockReturnValue(0.01);
+    win.umamiReplay.refresh();
+    await tick();
+    expect(state.record).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('caps a sampled visit at five minutes and preserves the deadline across reload and reconsent', async () => {
+    allowed = true;
+    const deadline = Date.now() + 300000;
+    await import('./index.js');
+    await tick();
+    expect(visit()).toMatchObject({ sampled: true, deadline });
+    await vi.advanceTimersByTimeAsync(200000);
+    win.umamiReplay.stop({ discard: true });
+    vi.resetModules();
+    vi.mocked(Math.random).mockReturnValue(0.99);
+    await import('./index.js');
+    await tick();
+    expect(state.record).toHaveBeenCalledTimes(2);
+    allowed = false;
+    win.umamiReplay.refresh();
+    await vi.advanceTimersByTimeAsync(50000);
+    allowed = true;
+    win.umamiReplay.refresh();
+    await tick();
+    expect(state.record).toHaveBeenCalledTimes(3);
+    expect(visit().deadline).toBe(deadline);
+    await vi.advanceTimersByTimeAsync(deadline - Date.now() - 1);
+    expect(state.stop).toHaveBeenCalledTimes(2);
+    await tick();
+    expect(state.stop).toHaveBeenCalledTimes(3);
+    win.umamiReplay.refresh();
+    await tick();
+    expect(state.record).toHaveBeenCalledTimes(3);
+  });
+
+  test.each(['doNotTrack', 'globalPrivacyControl'])(
+    'ITD skips configuration and recording for %s',
+    async key => {
+      allowed = true;
+      Object.defineProperty(navigator, key, {
+        configurable: true,
+        value: key === 'doNotTrack' ? '1' : true,
+      });
+      await import('./index.js');
+      await tick();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(state.record).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([host, 'https://www.imagetodrawing.com'])(
+    'retains only public ITD paths at %s',
+    origin => {
+      for (const path of [
+        '/',
+        '/photo-to-watercolor',
+        '/checkout',
+        '/christmas-coloring-pages/tree',
+      ]) {
+        expect(sanitizeReplayUrl(`${path}?pack=trial#SECRET`, origin)).toBe(origin + path);
+      }
+      for (const path of [
+        '/account',
+        '/checkout/success',
+        '/result/SECRET',
+        '/blog/SECRET',
+        'https://other.test/',
+      ]) {
+        expect(sanitizeReplayUrl(path, origin)).toBe('');
+      }
+    },
+  );
 });

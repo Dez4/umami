@@ -1,5 +1,9 @@
 import { corsPreflight, getApiCorsHeaders, withCorsHeaders } from '@/lib/cors';
-import { getEffectiveRecorderConfig, isEscReplayWebsite } from '@/lib/esc-replay-policy';
+import {
+  getEffectiveRecorderConfig,
+  getPrivateReplayPolicy,
+  isReplayOptedOut,
+} from '@/lib/esc-replay-policy';
 import { parseRequest } from '@/lib/request';
 import { getWebsite } from '@/queries/prisma';
 
@@ -18,16 +22,15 @@ export async function GET(
   }
 
   const { websiteId } = await params;
+  const privatePolicy = getPrivateReplayPolicy(websiteId);
   const website = await getWebsite(websiteId);
 
   const headers = {
     ...getApiCorsHeaders(),
-    'Cache-Control': isEscReplayWebsite(websiteId)
-      ? 'no-store'
-      : 'public, max-age=60, stale-while-revalidate=300',
+    'Cache-Control': privatePolicy ? 'no-store' : 'public, max-age=60, stale-while-revalidate=300',
   };
 
-  if (!website?.recorderEnabled) {
+  if (!website?.recorderEnabled || (privatePolicy && isReplayOptedOut(request))) {
     return Response.json({ enabled: false }, { headers });
   }
 
@@ -35,7 +38,7 @@ export async function GET(
 
   return Response.json(
     {
-      enabled: isEscReplayWebsite(websiteId)
+      enabled: privatePolicy
         ? config.replayEnabled === true || config.heatmapEnabled === true
         : true,
       replayEnabled: config.replayEnabled === true,

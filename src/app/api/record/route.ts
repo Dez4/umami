@@ -7,10 +7,9 @@ import { secret } from '@/lib/crypto';
 import { getClientInfo, hasBlockedIp } from '@/lib/detect';
 import { sanitizeEscReplayUpload } from '@/lib/esc-replay-ingestion';
 import {
-  ESC_REPLAY_ORIGINS,
-  ESC_REPLAY_PRIVACY_VERSION,
   getEffectiveRecorderConfig,
-  isEscReplayWebsite,
+  getPrivateReplayPolicy,
+  isReplayOptedOut,
 } from '@/lib/esc-replay-policy';
 import { parseToken } from '@/lib/jwt';
 import { fetchAccount, fetchTeam, isWebsiteCollectionBlocked } from '@/lib/load';
@@ -112,7 +111,7 @@ export function OPTIONS() {
 }
 
 export async function POST(request: Request) {
-  let escRequest = false;
+  let privatePolicy: ReturnType<typeof getPrivateReplayPolicy>;
   try {
     const requestBodySize = await getRequestBodySize(request);
 
@@ -133,7 +132,7 @@ export async function POST(request: Request) {
     }
 
     const { website: websiteId } = body.payload;
-    escRequest = isEscReplayWebsite(websiteId);
+    privatePolicy = getPrivateReplayPolicy(websiteId);
     let events = body.payload.events;
     const timestamp = body.payload.timestamp;
 
@@ -164,17 +163,19 @@ export async function POST(request: Request) {
 
     const { sessionId, visitId } = cache;
 
-    if (escRequest) {
+    if (privatePolicy) {
+      const origin = request.headers.get('origin') || '';
       if (
         body.type !== 'record' ||
-        body.payload.privacyVersion !== ESC_REPLAY_PRIVACY_VERSION ||
-        !ESC_REPLAY_ORIGINS.includes(request.headers.get('origin') || '')
+        body.payload.privacyVersion !== privatePolicy.privacyVersion ||
+        !privatePolicy.origins.includes(origin) ||
+        isReplayOptedOut(request)
       ) {
         return withCorsHeaders(forbidden({ message: 'Private recorder required.' }));
       }
       // Defense in depth for complete events; bounded fragments were scrubbed
       // before the private recorder split them for transport.
-      events = sanitizeEscReplayUpload(events, ESC_REPLAY_ORIGINS[0]);
+      events = sanitizeEscReplayUpload(events, origin);
       if (!events.length) return withCorsHeaders(json({ ok: true }));
     }
 
@@ -285,7 +286,7 @@ export async function POST(request: Request) {
 
     return withCorsHeaders(json({ ok: true }));
   } catch (e) {
-    if (escRequest) return withCorsHeaders(serverError('Replay collection unavailable.'));
+    if (privatePolicy) return withCorsHeaders(serverError('Replay collection unavailable.'));
     return withCorsHeaders(serverError(e));
   }
 }

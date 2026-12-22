@@ -55,6 +55,8 @@ const { purgeExpiredEscReplays } = await loadSource('../src/queries/prisma/escRe
   '@/lib/prisma': prisma,
 });
 const esc = policy.ESC_REPLAY_WEBSITE_ID;
+const itd = policy.ITD_REPLAY_WEBSITE_ID;
+assert.equal(itd, '61483c25-a1d6-49c9-93a3-c183d26a48e3');
 const other = '22222222-2222-4222-8222-222222222222';
 const now = new Date('2026-12-22T04:17:00Z');
 const cutoff = '2026-12-15T04:17:00Z';
@@ -73,6 +75,11 @@ const chunks = [
   ['mixed-old', esc, 'mixed', old],
   ['mixed-fresh', esc, 'mixed', fresh],
   ['fresh', esc, 'fresh', fresh],
+  ['itd-old', itd, 'old', old],
+  ['itd-boundary', itd, 'boundary', cutoff],
+  ['itd-null', itd, 'null', null],
+  ['itd-mixed-old', itd, 'mixed', old],
+  ['itd-mixed-fresh', itd, 'mixed', fresh],
   ['other-old', other, 'other', old],
 ];
 const bookmarks = [
@@ -82,42 +89,62 @@ const bookmarks = [
   ['mixed', esc, 'mixed', fresh],
   ['fresh', esc, 'fresh', fresh],
   ['orphan', esc, 'missing', fresh],
+  ['itd-recent-save-of-old', itd, 'old', fresh],
+  ['itd-boundary', itd, 'boundary', cutoff],
+  ['itd-null', itd, 'null', null],
+  ['itd-mixed', itd, 'mixed', fresh],
+  // The same visit ID has a fresh ESC chunk, but no ITD chunk.
+  ['itd-orphan', itd, 'fresh', fresh],
   ['other-old', other, 'other', old],
 ];
 for (const record of chunks)
   await db.query('INSERT INTO session_replay VALUES ($1,$2,$3,$4)', record);
 for (const record of bookmarks)
   await db.query('INSERT INTO session_replay_saved VALUES ($1,$2,$3,$4)', record);
-await db.query('INSERT INTO website_event VALUES ($1,$2),($3,$4)', [
+await db.query('INSERT INTO website_event VALUES ($1,$2),($3,$4),($5,$6)', [
   'esc-aggregate',
   esc,
+  'itd-aggregate',
+  itd,
   'other-aggregate',
   other,
 ]);
 const first = await purgeExpiredEscReplays(now);
-assert.deepEqual(first, { chunks: 4, bookmarks: 4, cutoff: new Date(cutoff).toISOString() });
+assert.deepEqual(first, { chunks: 8, bookmarks: 8, cutoff: new Date(cutoff).toISOString() });
 const ids = async table =>
   (await db.query(`SELECT id FROM ${table} ORDER BY id`)).rows.map(row => row.id);
-assert.deepEqual(await ids('session_replay'), ['fresh', 'mixed-fresh', 'other-old']);
-assert.deepEqual(await ids('session_replay_saved'), ['fresh', 'mixed', 'other-old']);
-assert.deepEqual(await ids('website_event'), ['esc-aggregate', 'other-aggregate']);
+assert.deepEqual(await ids('session_replay'), [
+  'fresh',
+  'itd-mixed-fresh',
+  'mixed-fresh',
+  'other-old',
+]);
+assert.deepEqual(await ids('session_replay_saved'), ['fresh', 'itd-mixed', 'mixed', 'other-old']);
+assert.deepEqual(await ids('website_event'), ['esc-aggregate', 'itd-aggregate', 'other-aggregate']);
 const second = await purgeExpiredEscReplays(now);
 assert.equal(second.chunks, 0);
 assert.equal(second.bookmarks, 0);
 
-await db.query('INSERT INTO session_replay VALUES ($1,$2,$3,$4)', [
+await db.query('INSERT INTO session_replay VALUES ($1,$2,$3,$4),($5,$6,$7,$8)', [
   'rollback-test',
   esc,
+  'rollback',
+  old,
+  'itd-rollback-test',
+  itd,
   'rollback',
   old,
 ]);
 failBookmarkDelete = true;
 await assert.rejects(purgeExpiredEscReplays(now), /Fictitious SQL failure/);
 assert((await ids('session_replay')).includes('rollback-test'));
+assert((await ids('session_replay')).includes('itd-rollback-test'));
 const report = {
   database: 'PGlite PostgreSQL, memory only',
   productionAccess: false,
   verified: [
+    'ESC and ImageToDrawing only',
+    'same visit ID on different websites',
     '7-day UTC boundary',
     'server-created timestamps',
     'null timestamp deletion',
