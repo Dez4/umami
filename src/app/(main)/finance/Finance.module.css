@@ -49,8 +49,34 @@
   flex-wrap: wrap;
 }
 .header {
-  margin-bottom: 20px;
+  margin-bottom: 14px;
   gap: 16px;
+}
+.exchange,
+.fees dd {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+}
+.exchange {
+  margin-bottom: 12px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+.exchange strong {
+  font-size: 13px;
+  color: var(--zen-fg);
+  font-weight: 550;
+}
+.exchange svg {
+  color: var(--green);
+}
+.fees dd small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
 }
 .page h1 {
   font-size: clamp(24px, 2.2vw, 29px);
@@ -185,6 +211,7 @@
   background: color-mix(in srgb, #ffa52e 10%, var(--base));
 }
 .figure {
+  align-items: baseline;
   font-size: clamp(26px, 2.6vw, 36px);
   font-weight: 650;
   line-height: 1.25;
@@ -193,7 +220,7 @@
   margin: 12px 0 9px;
 }
 .figure small {
-  font-size: 14px;
+  font-size: clamp(15px, 1.4vw, 18px);
   font-weight: 500;
   color: var(--muted);
   letter-spacing: 0;

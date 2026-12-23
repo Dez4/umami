@@ -2,6 +2,7 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowRightLeft,
   ArrowUpRight,
   CalendarDays,
   ChevronDown,
@@ -25,6 +26,7 @@ import {
   shiftMonth,
   summarize,
 } from '@/lib/finance';
+import type { RevenueExchangeRate } from '@/lib/revenue-exchange-rate';
 import { useApp } from '@/store/app';
 import s from './Finance.module.css';
 import { FinanceEditor } from './FinanceEditor';
@@ -41,6 +43,11 @@ const checkedTime = new Intl.DateTimeFormat('zh-CN', {
   hourCycle: 'h23',
 });
 const endpoint = '/finance';
+
+function Yuan({ cents, rate }: { cents: number; rate?: RevenueExchangeRate }) {
+  if (!rate) return null;
+  return <small>≈ {cny.format((cents * rate.rate) / 100)}</small>;
+}
 
 export function Finance() {
   const user = useApp(state => state.user);
@@ -85,13 +92,14 @@ function Report({ userId }: { userId: string }) {
     refetchInterval: month === current ? 300000 : false,
   });
   const prior = useQuery({ ...options(previous), enabled: canGoBack && !editing });
-  const rate = useQuery<{ rate: number; date: string }>({
+  const rate = useQuery<RevenueExchangeRate>({
     queryKey: ['finance-rate', userId],
     queryFn: () => get('/dashboard/exchange-rate'),
     staleTime: 1800000,
     refetchInterval: 1800000,
     retry: false,
   });
+  const fx = !rate.isError && rate.data?.rate > 0 && rate.data.date ? rate.data : undefined;
   const save = useMutation({
     mutationFn: ({ month, book }: { month: string; book: Book }): Promise<FinanceData> =>
       post(endpoint, { month, book }),
@@ -118,7 +126,7 @@ function Report({ userId }: { userId: string }) {
         <header className={s.header}>
           <div>
             <h1>财务分析</h1>
-            <p>每月 11 日至次月 10 日 · 北京时间 · USD</p>
+            <p>每月 11 日至次月 10 日 · 北京时间 · 美元记账</p>
           </div>
           <div className={s.tools}>
             <div className={s.calendar}>
@@ -196,7 +204,22 @@ function Report({ userId }: { userId: string }) {
         )}
         {data && (
           <>
-            <Overview data={data} summary={summary} rate={!rate.isError ? rate.data : undefined} />
+            <div className={s.exchange}>
+              <ArrowRightLeft aria-hidden="true" />
+              {fx ? (
+                <>
+                  <strong>1 USD = {fx.rate} CNY</strong>
+                  <span>
+                    {fx.date} · {fx.source} 参考汇率
+                  </span>
+                </>
+              ) : (
+                <span>
+                  {rate.isPending ? '正在获取人民币汇率…' : '汇率暂不可用，仅显示美元金额'}
+                </span>
+              )}
+            </div>
+            <Overview data={data} summary={summary} rate={fx} />
             <div className={s.meta}>
               {last && !prior.isError && (
                 <button type="button" className={s.prior} onClick={() => go(previous)}>
@@ -219,7 +242,7 @@ function Report({ userId }: { userId: string }) {
                 本页仅合计美元，未折算 {data.otherCurrencies.join('、')} 订单。
               </p>
             )}
-            <Sites key={month} summary={summary} data={data} />
+            <Sites key={month} summary={summary} data={data} rate={fx} />
             <details className={s.help}>
               <summary>
                 统计口径与费率 <ChevronDown />
@@ -231,6 +254,9 @@ function Report({ userId }: { userId: string }) {
               <p>
                 NET SALE = GMV − 交易手续费 − 代收税费 − 提现费 −
                 其他扣款。此处净额按成交财月计算，款项可能仍在结算中。
+              </p>
+              <p>
+                所有财月均使用最近公布的美元兑人民币参考汇率。折算金额仅供参考，按美元总额直接换算，分站金额四舍五入后相加可能略有差异。
               </p>
               <p>
                 手续费和税费以手动核对的账单为准。Waffo Pancake
@@ -285,17 +311,11 @@ function Overview({
 }: {
   data: FinanceData;
   summary: Summary;
-  rate?: { rate: number; date: string };
+  rate?: RevenueExchangeRate;
 }) {
   const { total: t, rows } = summary;
   const approx = provisional(t);
   const pending = t.pendingTax || t.pendingFee || t.pendingPayout;
-  const toCny = (cents: number) =>
-    rate?.rate > 0 ? (
-      <small title={`参考汇率 · ${rate.date} · 1 USD = ${rate.rate} CNY`}>
-        ≈ {cny.format((cents / 100) * rate.rate)}
-      </small>
-    ) : null;
   const ratio = t.gross ? `净额率 ${((t.net / t.gross) * 100).toFixed(1)}%` : '暂无成交';
   return (
     <>
@@ -306,7 +326,7 @@ function Overview({
           </h2>
           <div className={s.figure}>
             {money(t.gross)}
-            {toCny(t.gross)}
+            <Yuan cents={t.gross} rate={rate} />
           </div>
           <p>
             {t.count} 笔订单　{rows.filter(r => r.count).length} 个成交网站
@@ -322,7 +342,7 @@ function Overview({
           <div className={s.figure}>
             {approx ? '≈ ' : ''}
             {money(t.net)}
-            {toCny(t.net)}
+            <Yuan cents={t.net} rate={rate} />
           </div>
           <p>
             {ratio}　合计扣款 {money(t.gross - t.net)}
@@ -335,11 +355,17 @@ function Overview({
             交易手续费{t.estimated > 0 && <span>含预估</span>}
             {t.pendingFee > 0 && <span>待核</span>}
           </dt>
-          <dd>{t.pendingFee > 0 && t.pendingFee === t.count ? '—' : money(t.fees)}</dd>
+          <dd>
+            {t.pendingFee > 0 && t.pendingFee === t.count ? '—' : money(t.fees)}
+            {t.fees > 0 && <Yuan cents={t.fees} rate={rate} />}
+          </dd>
         </div>
         <div>
           <dt>代收税费{t.pendingTax > 0 && <span>待核</span>}</dt>
-          <dd>{t.pendingTax === t.count && t.count > 0 ? '—' : money(t.taxes)}</dd>
+          <dd>
+            {t.pendingTax === t.count && t.count > 0 ? '—' : money(t.taxes)}
+            {t.taxes > 0 && <Yuan cents={t.taxes} rate={rate} />}
+          </dd>
         </div>
         <div>
           <dt>
@@ -352,11 +378,17 @@ function Overview({
               ' · 未提现'
             )}
           </dt>
-          <dd>{data.book.payouts === null ? '—' : money(t.payout)}</dd>
+          <dd>
+            {data.book.payouts === null ? '—' : money(t.payout)}
+            {t.payout > 0 && <Yuan cents={t.payout} rate={rate} />}
+          </dd>
         </div>
         <div>
           <dt>其他扣款</dt>
-          <dd>{money(t.adjustment)}</dd>
+          <dd>
+            {money(t.adjustment)}
+            {t.adjustment > 0 && <Yuan cents={t.adjustment} rate={rate} />}
+          </dd>
         </div>
       </dl>
       {approx && (
@@ -372,7 +404,15 @@ function Overview({
   );
 }
 
-function Sites({ data, summary }: { data: FinanceData; summary: Summary }) {
+function Sites({
+  data,
+  summary,
+  rate,
+}: {
+  data: FinanceData;
+  summary: Summary;
+  rate?: RevenueExchangeRate;
+}) {
   const [active, setActive] = useState(false);
   const { rows, unallocated } = summary;
   const visible = active ? rows.filter(r => r.count || r.adjustment) : rows;
@@ -423,7 +463,10 @@ function Sites({ data, summary }: { data: FinanceData; summary: Summary }) {
                   {r.count > 0 && <small>{Array.from(r.providers).join(' · ')}</small>}
                 </th>
                 <td data-label="订单">{r.count}</td>
-                <td data-label="GMV">{money(r.gross)}</td>
+                <td data-label="GMV">
+                  {money(r.gross)}
+                  {r.count > 0 && <Yuan cents={r.gross} rate={rate} />}
+                </td>
                 <td data-label="手续费">
                   {r.pendingFee === r.count && r.count > 0 ? (
                     '待核'
@@ -440,6 +483,7 @@ function Sites({ data, summary }: { data: FinanceData; summary: Summary }) {
                 <td data-label="NET SALE" data-active={!!r.net}>
                   {provisional(r) && '≈ '}
                   {money(r.net)}
+                  {(r.count > 0 || r.net !== 0) && <Yuan cents={r.net} rate={rate} />}
                 </td>
               </tr>
             ))}

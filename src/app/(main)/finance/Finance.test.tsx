@@ -37,7 +37,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   setUser({ id: 'owner', isAdmin: true });
   get.mockImplementation(async (url, params) =>
-    url === '/finance' ? { ...fixture, month: params.month } : { rate: 7, date: '2025-01-02' },
+    url === '/finance'
+      ? { ...fixture, month: params.month }
+      : { rate: 7, date: '2025-01-02', source: 'Frankfurter' },
   );
 });
 afterEach(() => setUser(null));
@@ -61,6 +63,15 @@ test('shows ledger deductions in net sales, filters zero activity and navigates 
   await user.click(screen.getByRole('button', { name: '上个财月' }));
   expect(replace).toHaveBeenCalledWith(shiftMonth(month, -1), { scroll: false });
 });
+test('shows one dated USD/CNY quote for both site rows and totals, including deductions', async () => {
+  render(<Finance />);
+  await screen.findByText('1 USD = 7 CNY');
+  expect(screen.getByText(/2025-01-02 · Frankfurter/)).toBeVisible();
+  expect(screen.getAllByText(/≈ [¥￥]350\.00/)).toHaveLength(2);
+  expect(screen.getAllByText(/≈ [¥￥]305\.55/)).toHaveLength(2);
+  expect(screen.getByText(/≈ [¥￥]17\.15/)).toBeVisible();
+  expect(screen.getByText(/≈ [¥￥]6\.30/)).toBeVisible();
+});
 test('new sales are marked provisional until reconciled', async () => {
   get.mockImplementation(async (url, p) =>
     url === '/finance'
@@ -70,6 +81,8 @@ test('new sales are marked provisional until reconciled', async () => {
   render(<Finance />);
   const table = within(await screen.findByRole('table'));
   expect(table.getByText('≈ $47.55')).toBeVisible();
+  expect(screen.getByText(/汇率暂不可用/)).toBeVisible();
+  expect(screen.queryByText(/[¥￥]/)).toBeNull();
   expect(screen.queryByText('已核对')).toBeNull();
   expect(screen.getByText(/未确认的费用暂未扣除/)).toBeVisible();
 });
