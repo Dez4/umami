@@ -88,3 +88,55 @@ test('requires a website, a positive amount and a note, and preserves rows when 
   await submit();
   expect(save).toHaveBeenLastCalledWith({ ...data.book, adjustments: [added] });
 });
+const auto: FinanceData['auto'] = {
+  asOf: '2026-11-13T01:00:00.000Z',
+  matched: 1,
+  expected: 1,
+  warnings: [],
+  entries: [{ key, fee: 40, tax: 0 }],
+  payouts: [
+    { amount: 15000, fee: null },
+    { amount: 15500, fee: 950 },
+  ],
+  refunds: [{ websiteId: 'second', amount: 110, fee: 20 }],
+};
+test.each([{ payouts: null }, { payouts: [] }])(
+  'automatic values stay read-only with manual payouts %j',
+  async ({ payouts }) => {
+    const book = { ...data.book, payouts, entries: [] };
+    const { save, submit, user } = open({ ...data, auto, book });
+    const fee = screen.getByLabelText(/2026-11-11 example.com .*手续费/);
+    expect(fee).toHaveValue('');
+    expect(fee).toHaveAttribute('placeholder', '同步 $0.40');
+    expect(screen.getByLabelText(/2026-11-11 example.com .*税费/)).toHaveAttribute(
+      'placeholder',
+      '同步 $0.00',
+    );
+    expect(screen.getByText(/退款 \$1.10 · 退款费 \$0.20/)).toBeVisible();
+    expect(screen.getByLabelText('采用自动账单')).toBeChecked();
+    expect(screen.getByText(/提现费 \$10.00（推算）/)).toBeVisible();
+    expect(screen.getByText(/提现费 \$9.50/)).toBeVisible();
+    expect(screen.queryByLabelText('本月未提现')).toBeNull();
+    await submit();
+    expect(save).toHaveBeenLastCalledWith({ ...book, adjustments: [] });
+    await user.type(fee, '0');
+    await submit();
+    expect(save).toHaveBeenLastCalledWith({
+      ...book,
+      adjustments: [],
+      entries: [{ key, fee: 0, tax: null }],
+    });
+  },
+);
+test('hand-entered payouts use only manually entered amounts and never append synchronized payouts', async () => {
+  const { save, submit, user } = open({ ...data, auto });
+  await user.click(screen.getByLabelText('手工填写整月提现'));
+  const field = screen.getByLabelText('第1笔申请金额');
+  expect(field).toHaveValue('');
+  await user.type(field, '99');
+  await submit();
+  expect(save).toHaveBeenLastCalledWith({ ...data.book, payouts: [9900], adjustments: [] });
+  await user.click(screen.getByLabelText('采用自动账单'));
+  await submit();
+  expect(save).toHaveBeenLastCalledWith({ ...data.book, adjustments: [] });
+});

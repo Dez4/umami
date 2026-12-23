@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { type Book, bookSchema, fiscalPeriod, monthSchema, type Sale } from '@/lib/finance';
+import { hasMerchantSite, isFinanceAdmin, ownsMerchant } from '@/lib/finance-access';
 import prisma from '@/lib/prisma';
 import { parseRequest } from '@/lib/request';
 import { badRequest, forbidden, json, notFound, serviceUnavailable } from '@/lib/response';
+import { reconcile } from '@/lib/waffo-reconcile';
+import { getWaffoSync } from '@/lib/waffo-sync';
 
 const readSchema = z.object({ month: monthSchema });
 const writeSchema = readSchema.extend({ book: bookSchema });
@@ -103,15 +106,7 @@ async function finance(request: Request, save: boolean) {
   if (process.env.CLOUD_MODE) return notFound();
   const { auth, query, body, error } = await parseRequest(request, save ? writeSchema : readSchema);
   if (error) return error();
-  if (
-    auth?.authType !== 'session' ||
-    !auth.user?.isAdmin ||
-    !auth.user.id ||
-    auth.shareToken ||
-    auth.apiKey ||
-    auth.passwordChangeRequired ||
-    auth.twoFactorSetupPending
-  ) {
+  if (!isFinanceAdmin(auth)) {
     return forbidden();
   }
 
@@ -131,14 +126,18 @@ async function finance(request: Request, save: boolean) {
     : { revision: 0, entries: [], payouts: null };
   const allowed = new Map(data.sales.map(s => [s.key, s.amount]));
   const siteIds = new Set(data.sites.map(s => s.id));
+  const includeSync = hasMerchantSite(data.sites) && (await ownsMerchant(userId));
+  const { sync, source } = includeSync ? await getWaffoSync() : {};
+  function report(book: Book) {
+    const view = { ...data, book };
+    const result = source ? reconcile(view, source) : view;
+    return json({ ...result, sync });
+  }
   if (!save) {
-    return json({
-      ...data,
-      book: {
-        ...current,
-        entries: current.entries.filter(e => allowed.has(e.key)),
-        adjustments: current.adjustments?.filter(a => siteIds.has(a.websiteId)),
-      },
+    return report({
+      ...current,
+      entries: current.entries.filter(e => allowed.has(e.key)),
+      adjustments: current.adjustments?.filter(a => siteIds.has(a.websiteId)),
     });
   }
 
@@ -185,7 +184,7 @@ async function finance(request: Request, save: boolean) {
       throw error;
     }
   }
-  return json({ ...data, book });
+  return report(book);
 }
 
 async function handle(request: Request, save: boolean) {

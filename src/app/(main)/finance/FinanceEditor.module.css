@@ -209,6 +209,19 @@
 .dialog .add {
   margin-top: 12px;
 }
+.synced {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--zen-surface-raised);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.synced summary {
+  cursor: pointer;
+  font-weight: 550;
+}
 .modes {
   margin-top: 12px;
   flex-wrap: wrap;

@@ -173,6 +173,7 @@
 }
 .overview > div,
 .fees,
+.sync,
 .sites {
   background: var(--base);
   border: 1px solid var(--line);
@@ -182,6 +183,52 @@
 }
 .overview > div {
   padding: var(--pad);
+}
+.sync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 13px var(--pad);
+  color: var(--muted);
+  font-size: 13px;
+}
+.syncInfo {
+  flex: 1 1 330px;
+  min-width: 0;
+}
+.sync h2 {
+  color: var(--zen-fg);
+  font-size: 14px;
+  margin-bottom: 3px;
+}
+.sync h2 svg,
+.sync summary {
+  color: var(--green);
+}
+.sync [data-attention="true"],
+.sync [role="alert"],
+.sync ul {
+  color: var(--amber);
+}
+.sync ul {
+  margin: 5px 0 0;
+  padding-inline-start: 18px;
+}
+.sync summary {
+  width: fit-content;
+  cursor: pointer;
+  margin-top: 5px;
+}
+.sync code {
+  display: inline-block;
+  font-size: 12px;
+  background: var(--soft);
+  color: var(--zen-fg);
+  padding: 5px 8px;
+  border-radius: 6px;
+  user-select: all;
 }
 .overview .net {
   background: linear-gradient(115deg, var(--mint), var(--base));
@@ -393,12 +440,17 @@
     padding-inline: 9px;
   }
 }
+@media (min-width: 781px) {
+  .fees:has(> div:nth-child(5)) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
 @media (max-width: 780px) {
   .fees {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     row-gap: 14px;
   }
-  .fees > div:nth-child(3) {
+  .fees > div:nth-child(odd) {
     border-left: none;
   }
   .meta > span {

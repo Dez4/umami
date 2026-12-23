@@ -1,0 +1,3 @@
+[functions.waffo-finance-feed]
+# Server-only credential checked before Waffo queries. No user JWT or browser access.
+verify_jwt = false

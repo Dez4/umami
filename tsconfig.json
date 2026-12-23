@@ -40,6 +40,7 @@
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [
+    "integrations/pancake/supabase/functions",
     "node_modules",
     "./playwright.config.ts",
     "./playwright.api.config.ts",

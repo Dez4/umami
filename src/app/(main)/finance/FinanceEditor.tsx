@@ -41,10 +41,11 @@ function cents(value: string) {
 export function FinanceEditor({ data, saving, error, onSave, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   // Keep the draft tied to the revision that the administrator actually opened.
-  const [{ book, sales, sites, month }] = useState(data);
+  const [{ book, sales, sites, month, auto }] = useState(data);
+  const hasPayouts = auto?.payouts != null;
   const [message, setMessage] = useState('');
   const [mode, setMode] = useState<(typeof payoutModes)[number]>(
-    book.payouts === null ? '待核对' : book.payouts.length ? '已提现' : '本月未提现',
+    book.payouts?.length ? '已提现' : book.payouts === null || hasPayouts ? '待核对' : '本月未提现',
   );
   const [rows, setRows] = useState(() =>
     (book.payouts?.length ? book.payouts : [null]).map((v, id) => ({ id, value: dollars(v) })),
@@ -57,6 +58,7 @@ export function FinanceEditor({ data, saving, error, onSave, onClose }: Props) {
   const amounts = rows.map(r => cents(r.value));
   const fees = amounts.map(a => (a > 1000 ? payoutFee(a) : null));
   const recorded = new Map(book.entries.map(entry => [entry.key, entry]));
+  const synced = new Map(auto?.entries.map(entry => [entry.key, entry]));
   const domains = new Map(sites.map(site => [site.id, site.domain]));
   const label = (i: number) => {
     const sale = sales[i];
@@ -118,7 +120,13 @@ export function FinanceEditor({ data, saving, error, onSave, onClose }: Props) {
       revision: book.revision,
       entries,
       adjustments,
-      payouts: mode === '已提现' ? amounts : mode === '本月未提现' ? [] : null,
+      // Preserve the original empty manual ledger. Automatic payouts are never copied into it.
+      payouts:
+        mode === '已提现'
+          ? amounts
+          : mode === '本月未提现' || (hasPayouts && book.payouts?.length === 0)
+            ? []
+            : null,
     });
     if (!parsed.success) return setMessage('账单未保存，请检查金额范围和笔数。');
     setMessage('');
@@ -149,7 +157,8 @@ export function FinanceEditor({ data, saving, error, onSave, onClose }: Props) {
           <fieldset disabled={saving}>
             <legend>订单费用 · {sales.length} 笔</legend>
             <p>
-              按账单填写实际美元金额。留空表示待核对，填 0 表示确认无费用。预估按银行卡费率计算。
+              仅填写需要手动核对的金额。留空沿用同步值，填 0
+              表示确认无费用。尚无实际手续费时按银行卡费率预估。
             </p>
             {sales.length > 0 && (
               <div className={s.table}>
@@ -162,6 +171,7 @@ export function FinanceEditor({ data, saving, error, onSave, onClose }: Props) {
                 </div>
                 {sales.map((sale, i) => {
                   const saved = recorded.get(sale.key);
+                  const actual = synced.get(sale.key);
                   const card = sale.provider === 'waffo' || sale.provider === 'pancake';
                   return (
                     <div className={s.line} key={sale.key}>
@@ -180,7 +190,13 @@ export function FinanceEditor({ data, saving, error, onSave, onClose }: Props) {
                           aria-label={`${label(i)} 手续费`}
                           inputMode="decimal"
                           defaultValue={dollars(saved?.fee)}
-                          placeholder={card ? `预估 ${money(cardFee(sale.amount))}` : '待核对'}
+                          placeholder={
+                            actual?.fee != null
+                              ? `同步 ${money(actual.fee)}`
+                              : card
+                                ? `预估 ${money(cardFee(sale.amount))}`
+                                : '待核对'
+                          }
                         />
                       </label>
                       <label>
@@ -190,7 +206,7 @@ export function FinanceEditor({ data, saving, error, onSave, onClose }: Props) {
                           aria-label={`${label(i)} 税费`}
                           inputMode="decimal"
                           defaultValue={dollars(saved?.tax)}
-                          placeholder="待核对"
+                          placeholder={actual?.tax != null ? `同步 ${money(actual.tax)}` : '待核对'}
                         />
                       </label>
                     </div>
@@ -202,9 +218,30 @@ export function FinanceEditor({ data, saving, error, onSave, onClose }: Props) {
           <fieldset disabled={saving}>
             <legend>其他扣款</legend>
             <p>
-              记录测试订单等额外成本。已在订单或提现中计算的费用请勿重复填写。备注限 80
+              记录测试订单等额外成本。已在订单、退款或提现中计算的费用请勿重复填写。备注限 80
               字，请勿填写个人或订单信息。
             </p>
+            {!!auto?.extraFees?.length && (
+              <details className={s.synced}>
+                <summary>已计入失败交易及 3DS 费用，查看明细</summary>
+                {auto.extraFees.map((row, i) => (
+                  <p key={`${row.websiteId}-${i}`}>
+                    {domains.get(row.websiteId) || '未匹配站点'} · {money(row.amount)}
+                  </p>
+                ))}
+              </details>
+            )}
+            {!!auto?.refunds.length && (
+              <details className={s.synced} open>
+                <summary>自动计入 {auto.refunds.length} 笔退款，请勿重复扣款</summary>
+                {auto.refunds.map((row, i) => (
+                  <p key={`${row.websiteId}-${i}`}>
+                    {domains.get(row.websiteId) || '未匹配站点'} · 退款 {money(row.amount)} · 退款费{' '}
+                    {row.fee == null ? '待核对' : money(row.fee)}
+                  </p>
+                ))}
+              </details>
+            )}
             {deductions.map((row, i) => (
               <div key={row.id} className={s.deduction}>
                 <label>
@@ -269,20 +306,37 @@ export function FinanceEditor({ data, saving, error, onSave, onClose }: Props) {
           </fieldset>
           <fieldset disabled={saving}>
             <legend>Waffo 商户提现</legend>
-            <p>按本财月每笔申请金额的 1% 计算，每笔最低 $10。合并提现只记录一次。</p>
+            <p>
+              手工填写时请录入整月的每笔申请金额，按每笔 1% 推算提现费，最低
+              $10。合并提现只记录一次。
+            </p>
+            {hasPayouts && (
+              <div className={s.synced}>
+                <strong>账单已同步 {auto.payouts.length} 笔提现</strong>
+                {auto.payouts.map((row, i) => (
+                  <p key={`${row.amount}-${i}`}>
+                    申请金额 {money(row.amount)} · 提现费 {money(row.fee ?? payoutFee(row.amount))}
+                    {row.fee == null && '（推算）'}
+                  </p>
+                ))}
+                {mode === '已提现' && <p>保存后仅采用手填提现记录。</p>}
+              </div>
+            )}
             <div className={s.modes}>
-              {payoutModes.map(m => (
-                <label key={m}>
-                  <input
-                    name="payout-mode"
-                    type="radio"
-                    value={m}
-                    checked={mode === m}
-                    onChange={() => setMode(m)}
-                  />
-                  {m}
-                </label>
-              ))}
+              {payoutModes
+                .filter(m => !hasPayouts || m !== '本月未提现')
+                .map(m => (
+                  <label key={m}>
+                    <input
+                      name="payout-mode"
+                      type="radio"
+                      value={m}
+                      checked={mode === m}
+                      onChange={() => setMode(m)}
+                    />
+                    {hasPayouts ? (m === '待核对' ? '采用自动账单' : '手工填写整月提现') : m}
+                  </label>
+                ))}
             </div>
             {mode === '已提现' && (
               <>

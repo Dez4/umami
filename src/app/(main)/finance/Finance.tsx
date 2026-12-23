@@ -8,6 +8,9 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleDashed,
   ListChecks,
   RefreshCw,
 } from 'lucide-react';
@@ -110,6 +113,15 @@ function Report({ userId }: { userId: string }) {
       setNotice('对账已保存');
     },
   });
+  const sync = useMutation({
+    mutationFn: async () => {
+      const result = await post('/finance/sync', {});
+      if (result?.ok !== true) throw new Error('Sync failed');
+    },
+    retry: false,
+    // The merchant sync covers multiple months. Refetch both visible periods, not the FX quote.
+    onSuccess: () => cache.invalidateQueries({ queryKey: ['finance', userId] }),
+  });
   const data = selected.data;
   const summary = data && summarize(data);
   const last = prior.data && summarize(prior.data).total;
@@ -177,7 +189,7 @@ function Report({ userId }: { userId: string }) {
             <button
               type="button"
               className={s.primary}
-              disabled={!data || selected.isFetching || selected.isError}
+              disabled={!data || selected.isFetching || selected.isError || sync.isPending}
               onClick={() => {
                 save.reset();
                 setNotice('');
@@ -219,7 +231,24 @@ function Report({ userId }: { userId: string }) {
                 </span>
               )}
             </div>
-            <Overview data={data} summary={summary} rate={fx} />
+            {data.sync && (
+              <SyncStatus
+                data={data}
+                busy={sync.isPending}
+                disabled={selected.isFetching || selected.isError || !!editing}
+                failed={sync.isError}
+                onSync={() => {
+                  setNotice('');
+                  sync.mutate();
+                }}
+              />
+            )}
+            <Overview
+              data={data}
+              summary={summary}
+              rate={fx}
+              syncFailed={sync.isError && !!data.sync && month >= data.sync.fromMonth}
+            />
             <div className={s.meta}>
               {last && !prior.isError && (
                 <button type="button" className={s.prior} onClick={() => go(previous)}>
@@ -233,8 +262,10 @@ function Report({ userId }: { userId: string }) {
               <span role="status">
                 {notice ||
                   (data.book.checkedAt
-                    ? `上次核对 ${checkedTime.format(new Date(data.book.checkedAt))}`
-                    : '费用尚未核对')}
+                    ? `上次手工核对 ${checkedTime.format(new Date(data.book.checkedAt))}`
+                    : data.auto || !data.sales.length
+                      ? ''
+                      : '费用尚未核对')}
               </span>
             </div>
             {data.otherCurrencies.length > 0 && (
@@ -249,24 +280,26 @@ function Report({ userId }: { userId: string }) {
               </summary>
               <p>
                 GMV 汇总所选财月内 Umami
-                记录的美元支付成功事件，按事件时间归属。未上报或被过滤的订单不会出现在这里。退款、拒付及其他成本只在录入扣款后计入。
+                记录的美元支付成功事件，按事件时间归属。未上报或被过滤的订单不计入 GMV。
               </p>
               <p>
-                NET SALE = GMV − 交易手续费 − 代收税费 − 提现费 −
-                其他扣款。此处净额按成交财月计算，款项可能仍在结算中。
+                NET SALE = GMV − 交易手续费 − 代收税费 − 退款 − 退款费 − 提现费 −
+                其他扣款。交易手续费还包括商户实际收取的失败交易费和 3DS
+                验证费。已同步的退款和费用请勿重复记入其他扣款。
               </p>
               <p>
                 所有财月均使用最近公布的美元兑人民币参考汇率。折算金额仅供参考，按美元总额直接换算，分站金额四舍五入后相加可能略有差异。
               </p>
               <p>
-                手续费和税费以手动核对的账单为准。Waffo Pancake
-                未核对时，银行卡和常规数字钱包按含税实付 × 3.9% + $0.50
+                手填金额优先，留空时使用 Waffo Pancake 商户账单中已匹配的实际手续费和税费。
+                尚无实际手续费时，银行卡和常规数字钱包按含税实付 × 3.9% + $0.50
                 逐笔向上取整到美分。微信和支付宝通常只收
                 3.9%，请按实际账单修正。其他渠道不套用此费率。待核对的税费、其他渠道手续费及未登记的提现费暂不扣减。
               </p>
               <p>
-                按本财月登记的每笔商户提现申请金额收取 1%，每笔最低 $10。各站按当期 Waffo
-                扣除交易手续费与税费后的正余额比例分摊，尾差按余数由大到小分配。若没有可分摊收入，费用单列。
+                提现费使用账单实收费用。若仅有申请金额，按每笔 1% 推算，每笔最低
+                $10。手工填写提现金额时，整月按手填记录计算。各站按当期 Waffo
+                扣除交易手续费、税费、退款及退款费后的正余额比例分摊，尾差按余数由大到小分配。若没有可分摊收入，费用单列。
               </p>
               <p>
                 <a href="https://docs.waffo.ai/mor/fees" target="_blank" rel="noopener noreferrer">
@@ -304,18 +337,98 @@ function Report({ userId }: { userId: string }) {
   );
 }
 
+function SyncStatus({
+  data: { auto, sync, month },
+  busy,
+  disabled,
+  failed,
+  onSync,
+}: {
+  data: FinanceData;
+  busy: boolean;
+  disabled: boolean;
+  failed: boolean;
+  onSync: () => void;
+}) {
+  if (!sync) return null;
+  if (month < sync.fromMonth) {
+    return <p className={s.sync}>Waffo 自动对账从 {sync.fromMonth} 财月开始，本期使用手工账单。</p>;
+  }
+  const error = failed || !!sync.error;
+  const attention = error || !!auto?.warnings.length;
+  const Icon = attention ? CircleAlert : auto ? CircleCheck : CircleDashed;
+  return (
+    <section className={s.sync} aria-label="Waffo 自动对账">
+      <div className={s.syncInfo}>
+        <h2>
+          <Icon data-attention={attention} aria-hidden="true" />
+          Waffo 每日自动对账
+          {auto ? (
+            <span>
+              已匹配 {auto.matched} / {auto.expected} 笔
+            </span>
+          ) : (
+            <span>本期尚未同步</span>
+          )}
+        </h2>
+        {auto && <p>最近成功 {checkedTime.format(new Date(auto.asOf))} · 北京时间</p>}
+        <p>按商户账单核对手续费和税费，未结算的手续费仍按费率预估。</p>
+        {error && !busy && (
+          <p role="alert">
+            {sync.error &&
+              sync.lastAttempt &&
+              !failed &&
+              `${checkedTime.format(new Date(sync.lastAttempt))} `}
+            同步失败，已保留{auto ? '上次成功的账单' : '现有账单'}，请稍后重试。
+          </p>
+        )}
+        {!!auto?.warnings.length && (
+          <ul>
+            {auto.warnings.map(warning => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        )}
+        {!auto && !!sync.fingerprint && (
+          <details>
+            <summary>查看配对指纹</summary>
+            <code>{sync.fingerprint}</code>
+          </details>
+        )}
+      </div>
+      <button type="button" onClick={onSync} aria-busy={busy} disabled={disabled || busy}>
+        <RefreshCw aria-hidden="true" />
+        {busy ? '同步中…' : error ? '重试同步' : '立即同步'}
+      </button>
+    </section>
+  );
+}
+
 function Overview({
   data,
   summary,
   rate,
+  syncFailed,
 }: {
   data: FinanceData;
   summary: Summary;
   rate?: RevenueExchangeRate;
+  syncFailed: boolean;
 }) {
   const { total: t, rows } = summary;
-  const approx = provisional(t);
-  const pending = t.pendingTax || t.pendingFee || t.pendingPayout;
+  const approx = provisional(t) || syncFailed;
+  const pending =
+    t.pendingTax ||
+    t.pendingFee ||
+    t.pendingPayout ||
+    t.pendingRefund ||
+    t.unverified ||
+    syncFailed;
+  const payouts = data.book.payouts?.length
+    ? data.book.payouts
+    : (data.auto?.payouts ?? data.book.payouts);
+  const refundTotal = t.refunds + t.refundFees;
+  const extraFees = data.auto?.extraFees?.reduce((sum, row) => sum + row.amount, 0) ?? 0;
   const ratio = t.gross ? `净额率 ${((t.net / t.gross) * 100).toFixed(1)}%` : '暂无成交';
   return (
     <>
@@ -335,7 +448,7 @@ function Overview({
         <div className={s.net}>
           <h2>
             NET SALE <span>净销售额</span>
-            {(t.count > 0 || t.payout > 0) && (
+            {(t.count > 0 || t.fees > 0 || t.payout > 0 || refundTotal > 0 || pending) && (
               <em data-pending={approx}>{pending ? '待核对' : approx ? '预估' : '已核对'}</em>
             )}
           </h2>
@@ -356,8 +469,9 @@ function Overview({
             {t.pendingFee > 0 && <span>待核</span>}
           </dt>
           <dd>
-            {t.pendingFee > 0 && t.pendingFee === t.count ? '—' : money(t.fees)}
+            {t.fees === 0 && t.pendingFee > 0 && t.pendingFee === t.count ? '—' : money(t.fees)}
             {t.fees > 0 && <Yuan cents={t.fees} rate={rate} />}
+            {extraFees > 0 && <small>含失败交易及 3DS 费用 {money(extraFees)}</small>}
           </dd>
         </div>
         <div>
@@ -370,19 +484,29 @@ function Overview({
         <div>
           <dt>
             提现费
-            {data.book.payouts === null ? (
+            {payouts === null ? (
               <span>待核</span>
-            ) : data.book.payouts.length ? (
-              ` · ${data.book.payouts.length} 笔`
+            ) : payouts.length ? (
+              ` · ${payouts.length} 笔`
             ) : (
               ' · 未提现'
             )}
+            {t.estimatedPayout && <span>含推算</span>}
           </dt>
           <dd>
-            {data.book.payouts === null ? '—' : money(t.payout)}
+            {payouts === null ? '—' : money(t.payout)}
             {t.payout > 0 && <Yuan cents={t.payout} rate={rate} />}
           </dd>
         </div>
+        {refundTotal > 0 && (
+          <div>
+            <dt>退款及退款费{t.pendingRefund && <span>费用待核</span>}</dt>
+            <dd>
+              {money(refundTotal)}
+              <Yuan cents={refundTotal} rate={rate} />
+            </dd>
+          </div>
+        )}
         <div>
           <dt>其他扣款</dt>
           <dd>
@@ -397,7 +521,12 @@ function Overview({
           {t.pendingFee > 0 && `${t.pendingFee} 笔其他渠道手续费待核对。`}
           {t.pendingTax > 0 && `${t.pendingTax} 笔税费待核对。`}
           {t.pendingPayout && '本期提现记录待核对。'}
-          {pending ? '未确认的费用暂未扣除。' : '结算后可按账单更新。'}
+          {t.estimatedPayout && '部分提现费按申请金额推算。'}
+          {t.pendingRefund && '退款费待核对。'}
+          {t.unverified && '本期自动对账尚未核实。'}
+          {t.pendingFee || t.pendingTax || t.pendingPayout || t.pendingRefund
+            ? '未确认的费用暂未扣除。'
+            : '请以结算账单为准。'}
         </p>
       )}
     </>
@@ -415,7 +544,10 @@ function Sites({
 }) {
   const [active, setActive] = useState(false);
   const { rows, unallocated } = summary;
-  const visible = active ? rows.filter(r => r.count || r.adjustment) : rows;
+  const visible = active
+    ? rows.filter(r => r.count || r.fees || r.adjustment || r.refunds || r.refundFees)
+    : rows;
+  const hasRefunds = summary.total.refunds + summary.total.refundFees > 0;
   const hasAdjustments = Boolean(data.book.adjustments?.length);
   return (
     <section className={s.sites}>
@@ -448,6 +580,7 @@ function Sites({
               <th>手续费</th>
               <th>税费</th>
               <th>提现费</th>
+              {hasRefunds && <th>退款及退款费</th>}
               {hasAdjustments && <th>其他扣款</th>}
               <th>NET SALE</th>
             </tr>
@@ -468,17 +601,31 @@ function Sites({
                   {r.count > 0 && <Yuan cents={r.gross} rate={rate} />}
                 </td>
                 <td data-label="手续费">
-                  {r.pendingFee === r.count && r.count > 0 ? (
+                  {r.fees === 0 && r.pendingFee === r.count && r.count > 0 ? (
                     '待核'
                   ) : (
                     <>
-                      {(r.estimated > 0 || r.pendingFee > 0) && '≈ '}
+                      {r.estimated > 0 && '≈ '}
                       {money(r.fees)}
+                      {r.pendingFee > 0 && <small>部分待核</small>}
                     </>
                   )}
                 </td>
-                <td data-label="税费">{r.pendingTax ? '待核' : money(r.taxes)}</td>
-                <td data-label="提现费">{r.pendingPayout ? '待核' : money(r.payout)}</td>
+                <td data-label="税费">
+                  {r.pendingTax && r.taxes === 0 ? '待核' : money(r.taxes)}
+                  {r.pendingTax > 0 && r.taxes > 0 && <small>部分待核</small>}
+                </td>
+                <td data-label="提现费">
+                  {r.pendingPayout ? '待核' : money(r.payout)}
+                  {r.estimatedPayout && r.payout > 0 && <small>含推算</small>}
+                </td>
+                {hasRefunds && (
+                  <td data-label="退款及退款费">
+                    {r.refunds || r.refundFees ? money(r.refunds + r.refundFees) : '—'}
+                    {r.refundFees > 0 && <small>含退款费 {money(r.refundFees)}</small>}
+                    {r.pendingRefund && <small>退款费待核</small>}
+                  </td>
+                )}
                 {hasAdjustments && <td data-label="其他扣款">{money(r.adjustment)}</td>}
                 <td data-label="NET SALE" data-active={!!r.net}>
                   {provisional(r) && '≈ '}
