@@ -1,0 +1,306 @@
+.dialog {
+  --pad: clamp(14px, 3vw, 24px);
+  --line: var(--zen-border-muted);
+  --muted: var(--zen-fg-muted);
+  width: min(880px, 96vw);
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  color: var(--zen-fg);
+  background: var(--zen-surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 18px 80px #0003;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+}
+.dialog::backdrop {
+  background: rgb(9 16 32 / 45%);
+  backdrop-filter: blur(3px);
+}
+.dialog form {
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+}
+.dialog header,
+.dialog footer,
+.modes,
+.modes label,
+.total,
+.payout,
+.payout label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.dialog header,
+.dialog footer {
+  justify-content: space-between;
+  padding: 15px var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.dialog h2 {
+  font-size: 18px;
+  font-weight: 650;
+}
+.dialog p,
+.dialog small,
+.dialog footer span {
+  display: block;
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.dialog p {
+  text-wrap: pretty;
+}
+.dialog fieldset {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}
+.dialog fieldset + fieldset {
+  margin-top: 22px;
+}
+.dialog legend,
+.dialog strong {
+  font-weight: 600;
+}
+.dialog legend {
+  font-size: 15px;
+}
+.dialog footer {
+  justify-content: flex-end;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.dialog footer span {
+  margin-inline-end: auto;
+}
+.dialog footer [role="alert"] {
+  color: var(--zen-status-error);
+}
+.dialog button,
+.dialog select,
+.dialog input:not([type="radio"]) {
+  min-width: 0;
+  min-height: 36px;
+  border: 1px solid var(--zen-border);
+  border-radius: 9px;
+  color: inherit;
+  background: var(--zen-surface);
+  font-size: 13px;
+  padding: 7px 10px;
+  line-height: 1.4;
+}
+.dialog button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  flex: none;
+  padding-inline: 14px;
+}
+.dialog button[aria-label] {
+  padding: 8px;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+.dialog button:enabled:hover {
+  background: var(--zen-interactive-bg-hover);
+}
+.dialog button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.dialog button[type="submit"] {
+  background: var(--zen-primary);
+  color: var(--zen-primary-fg);
+  border-color: transparent;
+}
+.dialog button[type="submit"]:hover {
+  filter: brightness(0.93);
+}
+.dialog input:not([type="radio"]) {
+  width: 100%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.dialog input::placeholder {
+  color: var(--muted);
+  font-size: 12px;
+}
+.dialog :focus-visible {
+  outline: 2px solid var(--zen-primary);
+  outline-offset: 1px;
+}
+.body {
+  padding: 18px var(--pad);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.table {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+}
+.head,
+.line {
+  display: grid;
+  grid-template-columns: minmax(140px, 2fr) minmax(80px, 1fr) minmax(80px, 1fr) minmax(
+      112px,
+      1.15fr
+    ) minmax(90px, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.head {
+  background: var(--zen-surface-raised);
+  border-radius: 13px 13px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.line {
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.line label > span {
+  display: none;
+}
+.head span:nth-child(n + 3),
+.amount {
+  text-align: right;
+  padding-inline-end: 8px;
+}
+.site small,
+.provider {
+  color: var(--muted);
+  font-size: 12px;
+}
+.deduction {
+  display: grid;
+  align-items: end;
+  gap: 10px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 2.3fr) auto;
+  margin-top: 12px;
+}
+.deduction label {
+  display: grid;
+  min-width: 0;
+  font-size: 13px;
+  gap: 4px;
+  color: var(--muted);
+}
+.deduction select,
+.deduction input:not([type="radio"]) {
+  color: var(--zen-fg);
+}
+.deduction input[type="text"]:not([type="radio"]) {
+  text-align: start;
+}
+.dialog .add {
+  margin-top: 12px;
+}
+.modes {
+  margin-top: 12px;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+.modes label {
+  cursor: pointer;
+  gap: 7px;
+  padding-block: 5px;
+  font-size: 13px;
+}
+.modes input {
+  appearance: auto;
+  accent-color: var(--zen-primary);
+  margin: 0;
+  width: 15px;
+  height: 15px;
+}
+.payout,
+.total {
+  margin-top: 12px;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.payout label {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 180px);
+  justify-content: start;
+  color: var(--muted);
+}
+.payout span {
+  white-space: nowrap;
+}
+.total {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+@media (max-width: 730px) {
+  .deduction {
+    grid-template-columns: minmax(0, 1fr) minmax(86px, 0.7fr) auto;
+    gap: 8px;
+  }
+  .deduction label:nth-child(3) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .dialog form {
+    max-height: 96dvh;
+  }
+  .head {
+    display: none;
+  }
+  .line {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+    padding: 14px;
+  }
+  .line:nth-child(2) {
+    border-top: 0;
+  }
+  .site {
+    grid-column: 1 / -1;
+  }
+  .site strong {
+    font-size: 14px;
+  }
+  .amount {
+    padding: 0;
+  }
+  .line label > span {
+    display: block;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .dialog footer {
+    flex-wrap: wrap;
+  }
+  .dialog footer span {
+    flex-basis: 100%;
+  }
+  .payout {
+    align-items: end;
+    gap: 6px;
+  }
+  .payout label {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .payout span {
+    padding-block: 8px;
+  }
+}

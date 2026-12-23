@@ -1,5 +1,5 @@
 import { Column, Grid, Row, Text } from '@umami/react-zen';
-import { CalendarDays } from 'lucide-react';
+import { CalendarDays, Wallet } from 'lucide-react';
 import { WebsiteNav } from '@/app/(main)/websites/[websiteId]/WebsiteNav';
 import { IconLabel } from '@/components/common/IconLabel';
 import Link from '@/components/common/Link';
@@ -14,7 +14,7 @@ import { SettingsNav } from './settings/SettingsNav';
 
 export function MobileNav() {
   const { t, labels } = useMessages();
-  const showPlans = useApp(state => state.user?.isAdmin) && !process.env.cloudMode;
+  const showPrivateTools = useApp(state => state.user?.isAdmin) && !process.env.cloudMode;
   const { pathname, websiteId, teamId, renderUrl } = useNavigation();
   const isAdmin = pathname.includes('/admin');
   const isSettings = pathname.includes('/settings');
@@ -29,8 +29,16 @@ export function MobileNav() {
             path: '/dashboard',
             icon: <PanelsLeftBottom />,
           },
-          ...(showPlans
-            ? [{ id: 'operations', label: '运营计划', path: '/operations', icon: <CalendarDays /> }]
+          ...(showPrivateTools
+            ? [
+                {
+                  id: 'operations',
+                  label: '运营计划',
+                  path: '/operations',
+                  icon: <CalendarDays />,
+                },
+                { id: 'finance', label: '财务分析', path: '/finance', icon: <Wallet /> },
+              ]
             : []),
         ]
       : []),
