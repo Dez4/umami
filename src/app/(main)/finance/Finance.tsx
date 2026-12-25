@@ -18,6 +18,7 @@ import { useEffect, useState } from 'react';
 import Link from '@/components/common/Link';
 import { PageBody } from '@/components/common/PageBody';
 import { useApi, useNavigation } from '@/components/hooks';
+import { useConfig } from '@/components/hooks/useConfig';
 import {
   type Book,
   type FinanceData,
@@ -60,6 +61,7 @@ export function Finance() {
 
 function Report({ userId }: { userId: string }) {
   const { get, post, useQuery, useMutation } = useApi();
+  const batched = !!useConfig()?.ingestIntervalMinutes;
   const { query, replaceParams, router } = useNavigation();
   const cache = useQueryClient();
   const [current, setCurrent] = useState(() => fiscalMonth());
@@ -92,14 +94,16 @@ function Report({ userId }: { userId: string }) {
   });
   const selected = useQuery({
     ...options(month),
-    refetchInterval: month === current ? 300000 : false,
+    refetchInterval: month === current && !batched ? 300000 : false,
+    refetchOnWindowFocus: batched && month === current,
   });
   const prior = useQuery({ ...options(previous), enabled: canGoBack && !editing });
   const rate = useQuery<RevenueExchangeRate>({
     queryKey: ['finance-rate', userId],
     queryFn: () => get('/dashboard/exchange-rate'),
     staleTime: 1800000,
-    refetchInterval: 1800000,
+    refetchInterval: batched ? false : 1800000,
+    refetchOnWindowFocus: batched,
     retry: false,
   });
   const fx = !rate.isError && rate.data?.rate > 0 && rate.data.date ? rate.data : undefined;

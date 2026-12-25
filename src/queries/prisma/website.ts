@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Prisma, Website } from '@/generated/prisma/client';
 import { BOARD_TYPES } from '@/lib/boards';
+import { isRelationalOnly } from '@/lib/db';
 import prisma, { getSchema } from '@/lib/prisma';
 import redis from '@/lib/redis';
 import { sanitizeSortFilters } from '@/lib/sort';
@@ -18,6 +19,17 @@ export type WebsiteListItem = Website & {
 };
 
 async function deleteWebsiteDependentData(tx: any, websiteId: string) {
+  const schema = getSchema();
+  if (schema) {
+    await tx.$executeRaw`SELECT set_config('search_path', quote_ident(${schema}::text), true)`;
+  }
+
+  // Flushes hold a shared lock on the same row. Take the exclusive lock before
+  // the first delete so a delayed batch cannot repopulate a cleared website.
+  if (isRelationalOnly()) {
+    await tx.$queryRaw`SELECT website_id FROM website WHERE website_id = ${websiteId}::uuid FOR UPDATE`;
+  }
+
   await tx.sessionReplaySaved.deleteMany({
     where: { websiteId },
   });
@@ -52,12 +64,6 @@ async function deleteWebsiteDependentData(tx: any, websiteId: string) {
 
   // Follow the real EventData -> WebsiteEvent dependency to clean up any legacy rows
   // whose duplicated websiteId drifted from the parent event row.
-  const schema = getSchema();
-
-  if (schema) {
-    await tx.$executeRawUnsafe(`SET search_path TO "${schema}";`);
-  }
-
   await tx.$executeRawUnsafe(
     `
       delete from event_data

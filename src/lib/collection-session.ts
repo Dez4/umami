@@ -7,6 +7,7 @@ export interface CollectionCache {
   visitId: string;
   iat: number;
   sessionLinkId?: string;
+  buffered?: boolean;
 }
 
 type ResolveCollectionSessionArgs = Parameters<typeof resolveCollectionSession>[0];

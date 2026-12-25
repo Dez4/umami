@@ -13,9 +13,11 @@ import { RealtimeHeader } from './RealtimeHeader';
 import { RealtimeLog } from './RealtimeLog';
 import { RealtimePaths } from './RealtimePaths';
 import { RealtimeReferrers } from './RealtimeReferrers';
+import { SnapshotNote } from './SnapshotNote';
 
 export function RealtimePage({ websiteId }: { websiteId: string }) {
-  const { data, isLoading, error } = useRealtimeQuery(websiteId);
+  const query = useRealtimeQuery(websiteId, { live: true });
+  const { data, isLoading, error } = query;
   const { isMobile } = useMobile();
 
   if (isLoading || error) {
@@ -30,6 +32,7 @@ export function RealtimePage({ websiteId }: { websiteId: string }) {
 
   return (
     <Grid gap="3">
+      <SnapshotNote query={query} />
       <RealtimeHeader data={data} />
       <Panel>
         <RealtimeChart data={data} unit="minute" />

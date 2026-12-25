@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   deleteWebsite,
   getAllUserWebsitesIncludingTeamAccess,
@@ -87,6 +87,12 @@ describe('team website access', () => {
 
 function createDeleteTx(calls: string[]) {
   return {
+    $executeRaw: vi.fn(async () => {
+      calls.push('setSchema');
+    }),
+    $queryRaw: vi.fn(async () => {
+      calls.push('lockWebsite');
+    }),
     sessionReplaySaved: {
       deleteMany: vi.fn(async () => {
         calls.push('sessionReplaySaved');
@@ -184,11 +190,14 @@ function createDeleteTx(calls: string[]) {
 }
 
 describe('website delete dependencies', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   beforeEach(() => {
     transactionMock.mockReset();
     redisDelMock.mockReset();
     redisSetMock.mockReset();
     delete process.env.CLOUD_MODE;
+    vi.stubEnv('CLICKHOUSE_URL', '');
     process.env.DATABASE_URL = 'postgresql://user:pass@localhost:5432/umami?schema=public';
   });
 
@@ -206,18 +215,24 @@ describe('website delete dependencies', () => {
     expect(tx.heatmapEvent.deleteMany).toHaveBeenCalledWith({
       where: { websiteId: 'website-1' },
     });
-    expect(tx.$executeRawUnsafe).toHaveBeenNthCalledWith(1, 'SET search_path TO "public";');
+    expect(tx.$executeRaw).toHaveBeenCalledWith(expect.anything(), 'public');
+    expect(tx.$queryRaw).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.stringContaining('FOR UPDATE')]),
+      'website-1',
+    );
     expect(tx.$executeRawUnsafe).toHaveBeenNthCalledWith(
-      2,
+      1,
       expect.stringContaining('delete from event_data'),
       'website-1',
     );
     expect(tx.$executeRawUnsafe).toHaveBeenNthCalledWith(
-      2,
+      1,
       expect.stringContaining('website_event.website_id = $1'),
       'website-1',
     );
     expect(calls).toEqual([
+      'setSchema',
+      'lockWebsite',
       'sessionReplaySaved',
       'sessionReplay',
       'heatmapEvent',
@@ -226,7 +241,6 @@ describe('website delete dependencies', () => {
       'errorIssue',
       'errorRateLimit',
       'eventData',
-      'rawSql',
       'rawSql',
       'sessionData',
       'sessionLink',
@@ -254,13 +268,15 @@ describe('website delete dependencies', () => {
     expect(tx.heatmapEvent.deleteMany).toHaveBeenCalledWith({
       where: { websiteId: 'website-1' },
     });
-    expect(tx.$executeRawUnsafe).toHaveBeenNthCalledWith(1, 'SET search_path TO "public";');
+    expect(tx.$executeRaw).toHaveBeenCalledWith(expect.anything(), 'public');
     expect(tx.$executeRawUnsafe).toHaveBeenNthCalledWith(
-      2,
+      1,
       expect.stringContaining('website_event.website_id = $1'),
       'website-1',
     );
     expect(calls).toEqual([
+      'setSchema',
+      'lockWebsite',
       'sessionReplaySaved',
       'sessionReplay',
       'heatmapEvent',
@@ -270,13 +286,22 @@ describe('website delete dependencies', () => {
       'errorRateLimit',
       'eventData',
       'rawSql',
-      'rawSql',
       'sessionData',
       'sessionLink',
       'websiteEvent',
       'session',
       'websiteUpdate',
     ]);
+  });
+
+  test('ClickHouse deployments do not need the Postgres batch lock', async () => {
+    vi.stubEnv('CLICKHOUSE_URL', 'http://localhost');
+    const tx = createDeleteTx([]);
+    transactionMock.mockImplementation(async callback => callback(tx));
+
+    await resetWebsite('website-1');
+
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
   });
 });
 

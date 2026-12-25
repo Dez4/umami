@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useApi } from '@/components/hooks/useApi';
+import { useConfig } from '@/components/hooks/useConfig';
 import { useModified } from '@/components/hooks/useModified';
 import { useApp } from '@/store/app';
 import { loadRevenueWebsites } from './dashboardRevenueData';
@@ -7,6 +8,7 @@ import { loadRevenueWebsites } from './dashboardRevenueData';
 // One account-scoped snapshot for both the traffic cards and the revenue breakdown.
 export function useDashboardSites(enabled = true) {
   const { get, useQuery } = useApi();
+  const batched = !!useConfig()?.ingestIntervalMinutes;
   const userId = useApp(state => state.user?.id);
   const { modified } = useModified('websites');
   const [revision, setRevision] = useState(0);
@@ -16,7 +18,7 @@ export function useDashboardSites(enabled = true) {
     enabled: enabled && !!userId,
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
-    refetchInterval: 60_000,
+    refetchInterval: batched ? false : 60_000,
     refetchIntervalInBackground: false,
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === userId ? previous : undefined,

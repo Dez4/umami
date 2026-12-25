@@ -21,9 +21,11 @@ import {
   updateSession,
 } from '@/queries/sql';
 import { savePurchaseReceipt } from '@/queries/sql/events/savePurchaseReceipt';
+import { saveVisitBatch } from '@/queries/sql/events/saveVisitBatch';
 import { POST } from './route';
 
 vi.mock('@/queries/sql/events/savePurchaseReceipt', () => ({ savePurchaseReceipt: vi.fn() }));
+vi.mock('@/queries/sql/events/saveVisitBatch', () => ({ saveVisitBatch: vi.fn() }));
 
 vi.mock('@/lib/clickhouse', () => ({ default: { enabled: false } }));
 
@@ -427,6 +429,7 @@ describe('bot detection gate', () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ beep: 'boop' });
+    expect(fetchWebsiteMock).not.toHaveBeenCalled();
     expect(saveEventMock).not.toHaveBeenCalled();
   });
 
@@ -443,6 +446,80 @@ describe('bot detection gate', () => {
     await expect(response.json()).resolves.not.toEqual({ beep: 'boop' });
     expect(saveEventMock).toHaveBeenCalledTimes(1);
     expect(isbotMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('production visit delivery', () => {
+  const site = {
+    website: '5175c6f8-f09a-4a9c-b4c5-3f11b9c2a149',
+    hostname: 'ygobuilder.com',
+    url: '/cards',
+  };
+
+  beforeEach(() => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('VERCEL_PROJECT_PRODUCTION_URL', 'umami-psi-sepia.vercel.app');
+    vi.stubEnv('DATABASE_URL', 'postgresql://localhost/test');
+    vi.stubEnv('CRON_SECRET', crypto.randomUUID());
+    vi.stubEnv('CLICKHOUSE_URL', '');
+    vi.stubEnv('VISIT_BUFFER_DISABLED', '');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_, options) => Response.json({ accepted: JSON.parse(options.body).id })),
+    );
+    return () => {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    };
+  });
+
+  test('a normal US Windows/Chrome user gets a cache token without a database wakeup', async () => {
+    const first = await callPOST({ type: 'event', payload: site });
+    expect(first.status).toBe(200);
+    const { cache, visitId } = await first.json();
+    const second = await callPOST(
+      { type: 'event', payload: { ...site, name: 'deck_save_success' } },
+      { headers: { 'x-umami-cache': cache } },
+    );
+    expect((await second.json()).visitId).toBe(visitId);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetchWebsiteMock).not.toHaveBeenCalled();
+    expect(createSessionMock).not.toHaveBeenCalled();
+    expect(saveEventMock).not.toHaveBeenCalled();
+    expect(saveVisitBatch).not.toHaveBeenCalled();
+    await callPOST(
+      { type: 'identify', payload: { ...site, id: 'member' } },
+      { headers: { 'x-umami-cache': cache } },
+    );
+    expect(createSessionMock).toHaveBeenCalledOnce();
+  });
+
+  test('filters explicit automated previews before any store', async () => {
+    getClientInfoMock.mockResolvedValue({
+      ...defaultClientInfo,
+      userAgent: 'Mozilla/5.0 (compatible; meta-externalfetcher/1.1)',
+    } as any);
+    const response = await callPOST({ type: 'event', payload: site });
+    expect(await response.json()).toEqual({ beep: 'boop' });
+    expect(fetchWebsiteMock).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  test('keeps purchases, other revenue, historical data, preview and unknown sites direct', async () => {
+    for (const fields of [
+      { name: 'purchase_success' },
+      { data: { revenue: 3.9, currency: 'USD' } },
+      { timestamp: 1700000000 },
+      { website: WEBSITE_ID },
+      { hostname: 'example.com' },
+    ]) {
+      await callPOST({ type: 'event', payload: { ...site, ...fields } });
+    }
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    await callPOST({ type: 'event', payload: site });
+    expect(saveEventMock).toHaveBeenCalledTimes(6);
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
 

@@ -70,42 +70,42 @@ export async function saveEvent(args: SaveEventArgs) {
   });
 }
 
-async function relationalQuery({
-  websiteId,
-  sessionId,
-  visitId,
-  eventType,
-  createdAt,
-  pageTitle,
-  hostname,
-  urlPath,
-  urlQuery,
-  referrerPath,
-  referrerQuery,
-  referrerDomain,
-  eventName,
-  eventData,
-  tag,
-  utmSource,
-  utmMedium,
-  utmCampaign,
-  utmContent,
-  utmTerm,
-  gclid,
-  fbclid,
-  msclkid,
-  ttclid,
-  lifatid,
-  twclid,
-  lcp,
-  inp,
-  cls,
-  fcp,
-  ttfb,
-}: SaveEventArgs) {
-  const websiteEventId = uuid();
-
-  const row = {
+export function getWebsiteEventRow(
+  websiteEventId: string,
+  {
+    websiteId,
+    sessionId,
+    visitId,
+    eventType,
+    createdAt,
+    pageTitle,
+    hostname,
+    urlPath,
+    urlQuery,
+    referrerPath,
+    referrerQuery,
+    referrerDomain,
+    eventName,
+    tag,
+    utmSource,
+    utmMedium,
+    utmCampaign,
+    utmContent,
+    utmTerm,
+    gclid,
+    fbclid,
+    msclkid,
+    ttclid,
+    lifatid,
+    twclid,
+    lcp,
+    inp,
+    cls,
+    fcp,
+    ttfb,
+  }: SaveEventArgs,
+) {
+  return {
     id: websiteEventId,
     websiteId,
     sessionId,
@@ -138,7 +138,12 @@ async function relationalQuery({
     ttfb,
     createdAt,
   };
-  await prisma.client.websiteEvent.create({ data: row });
+}
+
+async function relationalQuery(args: SaveEventArgs) {
+  const { websiteId, sessionId, urlPath, eventName, eventData, createdAt } = args;
+  const websiteEventId = uuid();
+  await prisma.client.websiteEvent.create({ data: getWebsiteEventRow(websiteEventId, args) });
 
   if (eventData) {
     await saveEventData({

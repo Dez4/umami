@@ -1,13 +1,20 @@
 import { Column, Text } from '@umami/react-zen';
 import { LoadingPanel } from '@/components/common/LoadingPanel';
 import { useActiveUsersQuery, useMessages } from '@/components/hooks';
-import { REALTIME_INTERVAL } from '@/lib/constants';
+import { useConfig } from '@/components/hooks/useConfig';
+import { REALTIME_INTERVAL, REALTIME_RANGE } from '@/lib/constants';
+import { SnapshotNote } from './SnapshotNote';
 
 export function BoardRealtimeActiveUsers({ websiteId }: { websiteId: string }) {
   const { t, labels } = useMessages();
-  const { data, isLoading, error } = useActiveUsersQuery(websiteId, {
-    refetchInterval: REALTIME_INTERVAL,
-  });
+  const batched = !!useConfig()?.ingestIntervalMinutes;
+  // A 5-minute online window would miss most batches.
+  const query = useActiveUsersQuery(
+    websiteId,
+    { refetchInterval: batched ? false : REALTIME_INTERVAL, refetchOnWindowFocus: batched },
+    batched ? REALTIME_RANGE : undefined,
+  );
+  const { data, isLoading, error } = query;
   const count = data?.visitors ?? 0;
 
   return (
@@ -17,8 +24,9 @@ export function BoardRealtimeActiveUsers({ websiteId }: { websiteId: string }) {
           {count}
         </Text>
         <Text size="sm" color="muted">
-          {t(labels.online)}
+          {batched ? `近 ${REALTIME_RANGE} 分钟已入库访客` : t(labels.online)}
         </Text>
+        {batched && <SnapshotNote query={query} />}
       </Column>
     </LoadingPanel>
   );

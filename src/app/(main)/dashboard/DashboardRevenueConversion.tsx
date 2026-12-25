@@ -1,5 +1,6 @@
 'use client';
 import { useApi } from '@/components/hooks/useApi';
+import { useConfig } from '@/components/hooks/useConfig';
 import styles from './DashboardRevenue.module.css';
 
 const renminbi = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' });
@@ -23,11 +24,13 @@ export function DashboardRevenueConversion({
   revision: number;
 }) {
   const { get, useQuery } = useApi();
+  const batched = !!useConfig()?.ingestIntervalMinutes;
   const query = useQuery<ExchangeRate>({
     queryKey: ['dashboard:revenue:exchange-rate', revision],
     queryFn: () => get('/dashboard/exchange-rate'),
     staleTime: refreshInterval,
-    refetchInterval: refreshInterval,
+    refetchInterval: batched ? false : refreshInterval,
+    refetchOnWindowFocus: batched,
     retry: false,
   });
 

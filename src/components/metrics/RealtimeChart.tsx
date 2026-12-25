@@ -13,7 +13,8 @@ export interface RealtimeChartProps {
 
 export function RealtimeChart({ data, unit, ...props }: RealtimeChartProps) {
   const { formatSeriesTimezone, fromUtc, timezone } = useTimezone();
-  const endDate = startOfMinute(new Date());
+  // Keep the axis anchored to the data while a snapshot is idle.
+  const endDate = startOfMinute(data?.timestamp ?? new Date());
   const startDate = subMinutes(endDate, REALTIME_RANGE);
   const prevEndDate = useRef(endDate);
   const prevData = useRef<string | null>(null);

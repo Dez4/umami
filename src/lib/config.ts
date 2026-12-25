@@ -1,6 +1,8 @@
 import { isRelationalOnly } from '@/lib/db';
+import { isBufferEnabled } from '@/lib/visit-policy';
 
 export type Config = {
+  ingestIntervalMinutes?: number;
   cloudMode: boolean;
   faviconUrl?: string;
   linksUrl?: string;
@@ -18,6 +20,7 @@ export type Config = {
  */
 export function getConfig(): Config {
   return {
+    ingestIntervalMinutes: isBufferEnabled() ? 20 : 0,
     cloudMode: !!process.env.CLOUD_MODE,
     faviconUrl: process.env.FAVICON_URL,
     linksUrl: process.env.LINKS_URL,

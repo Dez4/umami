@@ -25,13 +25,12 @@ export async function saveEventData(data: SaveEventDataArgs) {
   });
 }
 
-async function relationalQuery(data: SaveEventDataArgs) {
+export function getEventDataRows(data: SaveEventDataArgs) {
   const { websiteId, eventId, eventData, createdAt } = data;
 
   const jsonKeys = flattenJSON(eventData);
 
-  // id, websiteEventId, eventStringValue
-  const flattenedData = jsonKeys.map(a => ({
+  return jsonKeys.map(a => ({
     id: uuid(),
     websiteEventId: eventId,
     websiteId,
@@ -42,10 +41,10 @@ async function relationalQuery(data: SaveEventDataArgs) {
     dataType: a.dataType,
     createdAt,
   }));
+}
 
-  await prisma.client.eventData.createMany({
-    data: flattenedData,
-  });
+async function relationalQuery(data: SaveEventDataArgs) {
+  await prisma.client.eventData.createMany({ data: getEventDataRows(data) });
 }
 
 async function clickhouseQuery(data: SaveEventDataArgs) {

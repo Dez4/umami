@@ -16,6 +16,8 @@ import {
 import { parseRequest } from '@/lib/request';
 import { badRequest, forbidden, json, serverError } from '@/lib/response';
 import { safeDecodeURI, safeDecodeURIComponent } from '@/lib/url';
+import { storeVisit } from '@/lib/visit-buffer';
+import { isAutomatedFetch, shouldBufferVisit } from '@/lib/visit-policy';
 import {
   createSession,
   saveEvent,
@@ -88,6 +90,22 @@ export async function POST(request: Request) {
 
     const sourceId = websiteId || pixelId || linkId;
 
+    // Discard known automated fetches before any website lookup can wake Postgres.
+    const { ip, userAgent, device, browser, os, country, region, city } = await getClientInfo(
+      request,
+      payload,
+    );
+    if (
+      !process.env.DISABLE_BOT_CHECK &&
+      !isServerCheckoutUserAgent(userAgent) &&
+      (isbot(userAgent) || isAutomatedFetch(userAgent))
+    ) {
+      return json({ beep: 'boop' });
+    }
+    if (hasBlockedIp(ip)) return forbidden();
+
+    const buffered = !clickhouse.enabled && shouldBufferVisit(request, type, payload);
+
     // Cache check
     let cache: CollectionCache | null = null;
 
@@ -102,8 +120,8 @@ export async function POST(request: Request) {
         }
       }
 
-      // Find website. Account collection blocks are enforced by the cloud gateway.
-      if (!cache?.websiteId) {
+      // Buffered visits are allowlisted here and rechecked inside the write transaction.
+      if (!buffered && (!cache?.websiteId || cache.buffered)) {
         const website = await fetchWebsite(websiteId);
 
         if (!website) {
@@ -114,23 +132,6 @@ export async function POST(request: Request) {
 
     // Carried forward in the cache token so repeat identify calls skip identity writes
     let sessionLinkId = cache?.sessionLinkId;
-
-    // Client info
-    const { ip, userAgent, device, browser, os, country, region, city } = await getClientInfo(
-      request,
-      payload,
-    );
-
-    // Our payment backends use this exact UA. Keep ordinary bot filtering enabled.
-    const isServerCheckout = isServerCheckoutUserAgent(userAgent);
-    if (!process.env.DISABLE_BOT_CHECK && !isServerCheckout && isbot(userAgent)) {
-      return json({ beep: 'boop' });
-    }
-
-    // IP block
-    if (hasBlockedIp(ip)) {
-      return forbidden();
-    }
 
     const createdAt = timestamp !== undefined ? new Date(timestamp * 1000) : new Date();
     const distinctId = truncateString(id, FIELD_LENGTH.distinctId);
@@ -148,7 +149,7 @@ export async function POST(request: Request) {
       claimSession: tryClaimAnonymousSession,
     });
 
-    const shouldEnsureSession = !clickhouse.enabled && sessionDrift;
+    const shouldEnsureSession = !clickhouse.enabled && (sessionDrift || cache?.buffered);
 
     if (receiptId) {
       const status = await savePurchaseReceipt(
@@ -175,7 +176,7 @@ export async function POST(request: Request) {
     }
 
     // Create a session if not found
-    if ((!clickhouse.enabled && !cache?.sessionId) || shouldEnsureSession) {
+    if (!buffered && ((!clickhouse.enabled && !cache?.sessionId) || shouldEnsureSession)) {
       await createSession({
         id: sessionId,
         websiteId: sourceId,
@@ -192,6 +193,7 @@ export async function POST(request: Request) {
       });
     }
 
+    const persistEvent = buffered ? storeVisit : saveEvent;
     if (type === COLLECTION_TYPE.event) {
       const base = hostname ? `https://${hostname}` : 'https://localhost';
       const currentUrl = new URL(url, base);
@@ -257,7 +259,7 @@ export async function POST(request: Request) {
             ? EVENT_TYPE.customEvent
             : EVENT_TYPE.pageView;
 
-      await saveEvent({
+      await persistEvent({
         websiteId: sourceId,
         sessionId,
         visitId,
@@ -346,7 +348,7 @@ export async function POST(request: Request) {
       const currentUrl = new URL(url, base);
       const urlPath = currentUrl.pathname === '/undefined' ? '' : currentUrl.pathname;
 
-      await saveEvent({
+      await persistEvent({
         websiteId: sourceId,
         sessionId,
         visitId,
@@ -371,7 +373,15 @@ export async function POST(request: Request) {
     }
 
     const token = createToken(
-      { websiteId, sessionId, visitId, iat, sessionLinkId, type: CACHE_TOKEN_TYPE },
+      {
+        websiteId,
+        sessionId,
+        visitId,
+        iat,
+        sessionLinkId,
+        buffered: buffered || undefined,
+        type: CACHE_TOKEN_TYPE,
+      },
       secret(),
     );
 
