@@ -1,0 +1,47 @@
+.scroll {
+  overflow-x: auto;
+  font-variant-numeric: tabular-nums;
+}
+.scroll table {
+  border-spacing: 0;
+  width: 100%;
+  font-size: 14px;
+  white-space: nowrap;
+  text-align: right;
+}
+.scroll th,
+.scroll td {
+  border-bottom: 1px solid var(--zen-border-muted);
+  padding: 9px 12px;
+}
+.scroll th {
+  font-weight: 500;
+}
+.scroll th:first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  background: var(--zen-surface);
+}
+.scroll tbody tr:first-child > * {
+  font-weight: 650;
+}
+.scroll thead,
+.scroll tbody tr:last-child,
+.details {
+  color: var(--zen-fg-muted);
+}
+.details {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.details summary {
+  cursor: pointer;
+}
+.details ul {
+  max-height: 145px;
+  overflow-y: auto;
+}
+.details p {
+  margin: 6px 0 0;
+}
