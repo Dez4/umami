@@ -35,6 +35,10 @@ function normalizePath(url: string) {
 
 const defaultHeaders = [
   {
+    key: 'X-Content-Type-Options',
+    value: 'nosniff',
+  },
+  {
     key: 'X-DNS-Prefetch-Control',
     value: 'on',
   },
