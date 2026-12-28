@@ -1,10 +1,10 @@
 /* eslint-disable no-console */
 import 'dotenv/config';
 import fs from 'node:fs';
+import https from 'node:https';
 import path from 'node:path';
-import https from 'https';
+import { pipeline } from 'node:stream/promises';
 import { list } from 'tar';
-import zlib from 'zlib';
 
 if (process.env.SKIP_BUILD_GEO) {
   console.log('SKIP_BUILD_GEO is set. Skipping geo setup.');
@@ -41,13 +41,30 @@ if (!fs.existsSync(dest)) {
 // Check if URL points to a direct .mmdb file (already extracted)
 const isDirectMmdb = url.endsWith('.mmdb');
 
-// Download handler for compressed tar.gz files
-const downloadCompressed = url =>
-  new Promise(resolve => {
-    https.get(url, res => {
-      resolve(res.pipe(zlib.createGunzip({})).pipe(list()));
-    });
+// tar 8 detects gzip and waits for each onEntry promise before advancing.
+const downloadCompressed = async url => {
+  const response = await new Promise((resolve, reject) => {
+    https.get(url, resolve).on('error', reject);
   });
+  if (response.statusCode !== 200) {
+    response.resume();
+    throw new Error(`Geo archive returned HTTP ${response.statusCode}`);
+  }
+
+  let saved = false;
+  await list({
+    input: response,
+    strict: true,
+    async onEntry(entry) {
+      if (entry.type !== 'File' || !entry.path.endsWith('.mmdb')) return;
+      const filename = path.join(dest, path.basename(entry.path));
+      await pipeline(entry.body, fs.createWriteStream(filename));
+      saved = true;
+      console.log('Saved geo database:', filename);
+    },
+  });
+  if (!saved) throw new Error('Geo archive contains no .mmdb files');
+};
 
 // Download handler for direct .mmdb files
 const downloadDirect = (url, originalUrl) =>
@@ -78,36 +95,8 @@ const downloadDirect = (url, originalUrl) =>
     });
   });
 
-// Execute download based on file type
-if (isDirectMmdb) {
-  downloadDirect(url).catch(e => {
-    console.error('Failed to download geo database:', e);
-    process.exit(1);
-  });
-} else {
-  downloadCompressed(url)
-    .then(
-      res =>
-        new Promise((resolve, reject) => {
-          res.on('entry', entry => {
-            if (entry.path.endsWith('.mmdb')) {
-              const filename = path.join(dest, path.basename(entry.path));
-              entry.pipe(fs.createWriteStream(filename));
-
-              console.log('Saved geo database:', filename);
-            }
-          });
-
-          res.on('error', e => {
-            reject(e);
-          });
-          res.on('finish', () => {
-            resolve();
-          });
-        }),
-    )
-    .catch(e => {
-      console.error('Failed to download geo database:', e);
-      process.exit(1);
-    });
-}
+const download = isDirectMmdb ? downloadDirect : downloadCompressed;
+download(url).catch(e => {
+  console.error('Failed to download geo database:', e);
+  process.exit(1);
+});
