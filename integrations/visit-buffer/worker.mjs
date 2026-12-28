@@ -1,3 +1,4 @@
+export { DaylightCounts } from './daylight.mjs';
 const CALLBACK = 'https://umami-psi-sepia.vercel.app/api/ingest/batch';
 const SLOT = 20 * 60_000;
 const RECEIPT_TTL = 24 * 60 * 60_000;
@@ -27,10 +28,11 @@ export default {
   async fetch(request, env) {
     try {
       const { pathname } = new URL(request.url);
+      const daylight = pathname === '/v1/daylight' && request.method === 'GET';
       const inspect = pathname === '/v1/status' && request.method === 'GET';
       const push = pathname === '/v1/push' && request.method === 'POST';
       const flush = pathname === '/v1/flush' && request.method === 'POST';
-      if (!inspect && !push && !flush) return json({ error: 'not_found' }, 404);
+      if (!daylight && !inspect && !push && !flush) return json({ error: 'not_found' }, 404);
 
       const token = request.headers.get('authorization')?.match(/^Bearer ([0-9a-f]{64})$/)?.[1];
       if (!token) return json({ error: 'unauthorized' }, 401);
@@ -42,6 +44,9 @@ export default {
         return json({ error: 'unauthorized' }, 401);
       }
 
+      if (daylight) {
+        return await env.DAYLIGHT_COUNTS.getByName('daylight').fetch('https://counts/summary');
+      }
       let body;
       if (push) {
         if (Number(request.headers.get('content-length')) > 60256)

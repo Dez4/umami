@@ -6,7 +6,13 @@
   "preview_urls": false,
   "observability": { "enabled": false },
   "durable_objects": {
-    "bindings": [{ "name": "BUFFER", "class_name": "VisitBuffer" }]
+    "bindings": [
+      { "name": "BUFFER", "class_name": "VisitBuffer" },
+      { "name": "DAYLIGHT_COUNTS", "class_name": "DaylightCounts" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["VisitBuffer"] }]
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["VisitBuffer"] },
+    { "tag": "v2", "new_sqlite_classes": ["DaylightCounts"] }
+  ]
 }

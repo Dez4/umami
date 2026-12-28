@@ -117,3 +117,21 @@ test('exposes only aggregate queue status and flags lag', async () => {
     late: true,
   });
 });
+
+test('only read the private counters from the fixed Worker, fail closed on extra data', async () => {
+  const { getDaylightCounts } = await import('./visit-buffer');
+  const row = { hour: 3600000, kind: 'page', n: 4 };
+  send.mockResolvedValueOnce(Response.json({ rows: [row] }));
+  expect(await getDaylightCounts()).toEqual([row]);
+  const [url, options] = send.mock.calls[0];
+  expect(url).toBe('https://umami-visit-buffer.psychonnj.workers.dev/v1/daylight');
+  expect(options.redirect).toBe('error');
+  expect(options.cache).toBe('no-store');
+  for (const extra of [{ ua: 'secret' }, { hour: 1 }, { kind: 'unexpected' }, { n: -1 }]) {
+    send.mockResolvedValueOnce(Response.json({ rows: [{ ...row, ...extra }] }));
+    await expect(getDaylightCounts()).rejects.toThrow();
+  }
+  vi.stubEnv('VERCEL_ENV', 'preview');
+  await expect(getDaylightCounts()).rejects.toThrow();
+  expect(send).toHaveBeenCalledTimes(5);
+});

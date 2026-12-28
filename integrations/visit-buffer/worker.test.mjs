@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import worker, { VisitBuffer } from './worker.mjs';
+import worker, { DaylightCounts, VisitBuffer } from './worker.mjs';
 
 const START = Date.parse('2026-12-24T12:00:00Z');
 const SLOT = 1_200_000;
@@ -65,7 +65,7 @@ function harness(t) {
   const request = (path, body, key = writer) =>
     worker.fetch(
       new Request(`https://example.test/v1/${path}`, {
-        method: path === 'status' ? 'GET' : 'POST',
+        method: path === 'status' || path === 'daylight' ? 'GET' : 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       }),
@@ -270,4 +270,37 @@ test('authenticated flush can verify delivery without waiting for a slot', async
   assert.equal(response.status, 200);
   assert.equal((await response.json()).pending, 0);
   assert.deepEqual(h.calls, [[first]]);
+});
+
+test('anonymous hourly counts are private, isolated, atomic and expire even when idle', async t => {
+  const h = harness(t);
+  const counter = new DaylightCounts({ storage: h.storage });
+  const post = (key, body) => counter.fetch(new Request('https://counts/' + key, {method:'POST', body}));
+  h.env.DAYLIGHT_COUNTS = { getByName(name) {
+    assert.equal(name, 'daylight');
+    return { fetch(url) {return counter.fetch(new Request(url))} };
+  }};
+  assert.equal((await h.request('daylight', undefined, h.inspector)).status, 401);
+  assert.equal((await h.request('daylight', undefined, 'bad')).status, 401);
+  assert.equal((await h.request('page')).status, 404);
+  for (const [key,value] of [['unexpected'], ['bot','raw'], ['page','id=secret']]) {
+    assert.equal((await post(key,value)).status, 400);
+  }
+  const inspect = async () => (await (await h.request('daylight')).json()).rows;
+  assert.deepEqual(await inspect(), []);
+  await Promise.all(Array.from({length: 16}, () => post('page')));
+  await post('bot');
+  t.mock.timers.setTime(START + 3600000);
+  await post('action');
+  assert.deepEqual(await inspect(), [
+    {hour:START,kind:'bot',n:1},{hour:START,kind:'page',n:16},
+    {hour:START+3600000,kind:'action',n:1},
+  ]);
+  assert.equal((await h.status()).accepted,0);
+  t.mock.timers.setTime(START + 7 * DAY);
+  await counter.alarm();
+  assert.equal((await inspect()).length,1);
+  t.mock.timers.setTime(START + 7 * DAY + 3600000);
+  await counter.alarm();
+  assert.equal(h.db.prepare('SELECT count(*) AS n FROM counts').get().n,0);
 });

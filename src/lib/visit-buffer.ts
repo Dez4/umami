@@ -10,6 +10,8 @@ import { z } from 'zod';
 import type { SaveEventArgs } from '@/queries/sql/events/saveEvent';
 import { saveVisitBatch, type VisitItem } from '@/queries/sql/events/saveVisitBatch';
 import { secret } from './crypto';
+import { hourMs, outcomes } from './daylight-delivery';
+import { canDrainVisits } from './visit-policy';
 
 const endpoint = 'https://umami-visit-buffer.psychonnj.workers.dev/v1';
 const envelope = z.strictObject({
@@ -152,4 +154,32 @@ export async function receiveVisits(items: Envelope[]) {
     const groups = [valid.slice(0, middle), valid.slice(middle)];
     return (await Promise.all(groups.map(group => saveVisitBatch(group).catch(() => [])))).flat();
   }
+}
+
+// Fetch only fixed hourly counters. The Pages binding has no access to the delivery queue.
+export async function getDaylightCounts() {
+  if (!canDrainVisits() || (process.env.CRON_SECRET?.length ?? 0) < 32) {
+    throw new Error('Counter reader not configured');
+  }
+  const response = await fetch(`${endpoint}/daylight`, {
+    headers: { Authorization: `Bearer ${writer()}` },
+    cache: 'no-store',
+    redirect: 'error',
+    signal: AbortSignal.timeout(3000),
+  });
+  if (!response.ok) throw new Error('Counters unavailable');
+  const data = z
+    .strictObject({
+      rows: z
+        .array(
+          z.strictObject({
+            hour: z.int().nonnegative().multipleOf(hourMs),
+            kind: z.enum(outcomes),
+            n: z.int().positive(),
+          }),
+        )
+        .max(168 * outcomes.length),
+    })
+    .parse(await response.json());
+  return data.rows;
 }

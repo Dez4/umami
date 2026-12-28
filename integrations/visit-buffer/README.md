@@ -55,3 +55,32 @@ deleting a namespace. Re-pair after rotating `CRON_SECRET`. The two secrets
 serve separate roles. Never log their values, queue ciphertext or credentials.
 If both stores fail before durable acknowledgment the collector returns an
 error. Client delivery and simultaneous outages cannot be guaranteed.
+
+## DaylightVerse delivery counters
+
+The v2 migration adds a separate SQLite class. The existing VisitBuffer class,
+global queue, writer and callback are unchanged. Keep both migrations on future
+deployments. Bind only the DaylightCounts namespace as DAYLIGHT_COUNTS to the
+production environment of the Git-connected daylightverse-git Pages project.
+Never bind BUFFER to a website. Deploy the Worker before publishing the Pages
+revision. The namespace contains hourly counts for seven days with alarm cleanup.
+The direct binding accepts only a fixed category per call. No public write route,
+event IDs, visit details or client request headers are needed.
+
+The collector's existing authenticated server connection can read
+`GET /v1/daylight`. The private DaylightVerse overview queries
+`GET /api/websites/{websiteId}/delivery` with a signed-in administrator session.
+It reads 24 hour buckets including the current hour independently of website filters.
+The browser never receives the Worker credential. PostgreSQL is queried for the
+site, hostname and event types 1 and 2, with actions on /reader-action/ only.
+Counts reflect the event hour. The first observed hour can be partial. Recently
+ended hours have a 25 minute grace period. A timeout or hour boundary can yield
+a mismatch even if nothing was lost. The monitor is best effort. It cannot see
+requests blocked before the edge, requests to Google, or determine a visitor's identity.
+
+For discrepancies check for timeouts, refusals and unknown replies first. Check
+the dashboard queue status before investigating failed database writes.
+If proxy totals are unavailable, verify the binding, Worker pairing and reader
+access. Do not treat missing counts as zero. The public overview and other sites
+have no access. To disable proxy monitoring, unbind DAYLIGHT_COUNTS from Pages
+and redeploy through Git. Keep the queue and old migration in place.

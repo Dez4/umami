@@ -1,0 +1,87 @@
+.panel {
+  min-width: 0;
+  border: 1px solid var(--zen-border-muted);
+  border-radius: 12px;
+  padding: 16px 20px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.line {
+  display: flex;
+  gap: 8px 14px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.line strong {
+  font-size: 16px;
+}
+.panel span,
+.panel p,
+.panel thead {
+  color: var(--zen-fg-muted);
+}
+.panel [data-warn="true"] {
+  color: light-dark(#984511, #ffbf76);
+  font-weight: 600;
+}
+.line button {
+  margin-left: auto;
+  cursor: pointer;
+  font: inherit;
+  border-radius: 6px;
+  padding: 4px 12px;
+  border: 1px solid var(--zen-border-muted);
+  color: inherit;
+  background: transparent;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+.stats b {
+  display: block;
+  font-size: 20px;
+  font-weight: 550;
+}
+.panel summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.panel p {
+  line-height: 1.6;
+}
+.scroll {
+  max-height: 320px;
+  overflow: auto;
+}
+.scroll table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+.scroll th,
+.scroll td {
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--zen-border-muted);
+}
+.scroll th {
+  font-weight: 500;
+  position: sticky;
+  background: var(--zen-surface);
+}
+.scroll tbody th {
+  left: 0;
+  text-align: left;
+}
+.scroll thead th {
+  top: 0;
+  z-index: 1;
+}
+
+.scroll thead th:first-child {
+  left: 0;
+  z-index: 2;
+}
